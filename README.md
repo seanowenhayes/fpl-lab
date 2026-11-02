@@ -144,6 +144,12 @@ fixed, and `tests/` now locks the behaviour in.
 Caveat: injury/news is not reconstructable from the archive, so the replay
 assumes everyone is fit. Trust the ranking comparison, not the absolute points.
 
+The form blend is the least certain part of the model: it improves pooled error
+but not clearly the top-10 picks (see `research/FINDINGS.md`). `--form-blend 0`
+gives the fixtures-only view, and every transfer recommendation prints what the
+move is worth with form switched off — if the gain vanishes, treat it as a
+form bet, not a transfer.
+
 ## Tests
 
 ```bash

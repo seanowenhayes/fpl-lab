@@ -291,7 +291,12 @@ def main():
     ap.add_argument("--horizon", type=int, default=4,
                     help="number of gameweeks to average projections over (default 4)")
     ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--form-blend", type=float, default=None,
+                    help="weight on last-5-GW form, 0-1 (default from backtest)")
     a = ap.parse_args()
+    if a.form_blend is not None:
+        global FORM_BLEND
+        FORM_BLEND = max(0.0, min(1.0, a.form_blend))
 
     entry = a.entry
     if entry is None:
@@ -323,7 +328,7 @@ def main():
     src = meta["source"]
     if meta["updated"]:
         print(f"state: {src} @ {meta['updated'][:19]}  "
-              f"| FT {meta['ft']} | hit already taken {meta['hit']} "
+              f"| FT {meta['ft']} | hit in the GW being scored ({meta['hit']} pts) "
               f"| chips left: {[k for k,v in meta['chips'].items() if 'available' in str(v)]}")
     else:
         print(f"state: {src}  -- run a browser snapshot before trusting this")
@@ -399,17 +404,30 @@ def main():
                          i, j, score_ids(ids, proj), net, (2, (target, out2), (i, j))))
 
     # prefer points, then prefer freeing money (a tie that costs less is better)
-    options.sort(key=lambda o: (-o[3], o[4]))
+    # A move that needs more transfers than you have free ones costs -4 each.
+    # Rank on points net of hits, not raw points, or a -8 double move looks
+    # as good as a free one.
+    ft_available = meta.get("ft")
+
+    def hits_for(n_transfers):
+        return 0 if ft_available is None else max(0, n_transfers - ft_available)
+
+    def net_score(option):
+        return option[3] - 4.0 * hits_for(option[5][0]) / max(a.horizon, 1)
+
+    options.sort(key=lambda o: (-net_score(o), o[4]))
 
     def show(title, kinds, limit):
         print(f"\n--- {title} ---")
-        print(f"{'':<3}{'avg pts':>8}{'vs now':>8}{'net £':>8}  move")
+        print(f"{'':<3}{'avg pts':>8}{'vs now':>8}{'hit':>5}{'net £':>8}  move")
         n = 0
         for name, i, j, sc, net, sig in options:
             ntr = sig[0]
             if ntr != kinds:
                 continue
-            print(f"{n+1:<3}{sc:>8.2f}{sc-base_score:>+8.2f}{net/10:>+8.1f}  {name}")
+            h = hits_for(ntr)
+            gain_n = sc - 4.0 * h / max(a.horizon, 1) - base_score
+            print(f"{n+1:<3}{sc:>8.2f}{gain_n:>+8.2f}{-4 * h:>5}{net/10:>+8.1f}  {name}")
             n += 1
             if n >= limit:
                 break
@@ -418,12 +436,13 @@ def main():
     show("best single transfer", 1, 3)
     show(f"best 2-for-1 ({horizon})", 2, a.top)
 
-    # ---- detail on the winner
-    best = next(o for o in options if o[5][0] == 2) if any(o[5][0] == 2 for o in options) else options[0]
+    # ---- detail on the winner (already ranked net of any hit)
+    best = options[0]
     name, i, j, sc, net, sig = best
+    ntr, hits = sig[0], hits_for(sig[0])
     outs, ins = sig[1], sig[2]
     ids = [x for x in squad if x not in outs] + list(ins)
-    print(f"\n=== Best move: {name} (net {net/10:+.1f}m) ===")
+    print(f"\n=== Best move: {name} (net {net/10:+.1f}m, {hits} hits) ===")
     for x in ins:
         e = el[x]
         print(f"  IN  {e['web_name']:<14} {short[e['team']]:<4} {POS_NAME[e['element_type']]:<4} "
@@ -435,15 +454,40 @@ def main():
     ranked = sorted(ids, key=lambda x: -proj[x])
     print(f"  captain: {el[ranked[0]]['web_name']} (proj {proj[ranked[0]]:.2f})")
     print(f"  XI: " + ", ".join(el[x]["web_name"] for x in ranked[:11] if proj[x] > 0))
-    gain = sc - base_score
-    if gain < 0.25:
-        print(f"\nVERDICT: HOLD. best gain is only {gain:+.2f}/GW -- not worth a transfer.")
-    elif meta.get("ft") == 0:
-        be = 4 / gain if gain > 0 else 99
-        print(f"\nVERDICT: gain {gain:+.2f}/GW. No free transfers: a -4 repays in "
-              f"{be:.1f} GWs -> {'do it' if be < 3 else 'wait for a free transfer'}.")
+
+    gain = sc - base_score          # gross, before hits
+    net_gain = net_score(best) - base_score
+
+    # ---- how much of the recommendation rests on recent form? ---------------
+    keep = FORM_BLEND
+    globals()["FORM_BLEND"] = 0.0
+    try:
+        proj0, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + a.horizon)))
+        gain0 = score_ids(ids, proj0) - score_ids(squad, proj0)
+    finally:
+        globals()["FORM_BLEND"] = keep
+
+    if ntr and abs(gain) > 0.3:
+        share = "most of it" if abs(gain0 / gain) < 0.5 else "only some of it"
+        print(f"\nrobustness: with the form blend off this move is {gain0:+.2f}/GW "
+              f"(vs {gain:+.2f}) -- {share} is last-5-gameweek form.")
+        print("  form is the least reliable input here; --form-blend 0 shows the "
+              "fixtures-only view.")
+
+    if ntr == 0 or net_gain < 0.25:
+        print(f"\nVERDICT: HOLD. best net gain is only {net_gain:+.2f}/GW -- not worth a transfer.")
+    elif gain0 < 0.25 and gain >= 0.25:
+        print(f"\nVERDICT: HOLD for now. The gain is {gain0:+.2f}/GW without the form term, "
+              f"so the case rests on a hot streak rather than fixtures or role.")
+    elif hits == 0:
+        print(f"\nVERDICT: {ntr} transfer(s) on your {ft_available} free -> do it "
+              f"({gain:+.2f}/GW over {a.horizon} GWs = {gain * a.horizon:+.1f} pts).")
     else:
-        print(f"\nVERDICT: gain {gain:+.2f}/GW on a free transfer -> do it.")
+        be = 4.0 * hits / net_gain
+        verdict = "do it" if be < a.horizon / 2 else "not worth the hit -- wait for free transfers"
+        print(f"\nVERDICT: {ntr} transfers but only {ft_available} free -> -{4 * hits}. "
+              f"Net {net_gain:+.2f}/GW after the hit = {net_gain * a.horizon:+.1f} pts over "
+              f"{a.horizon} GWs; the hit repays in {be:.1f} GWs -> {verdict}.")
 
     # ---- diagnostics: does the fixture multiplier carry signal this season?
     print("\nDiagnostic: defenders' actual points vs their team's P(CS), GW1-6")

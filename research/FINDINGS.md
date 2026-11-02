@@ -124,6 +124,30 @@ Three findings, all acted on:
    maximises the mean leaves points on the table; weighing ownership and a
    ceiling (P(haul)) is the obvious next improvement.
 
+## Where the form blend is not evidence-based
+
+Blending in last-five-gameweek `form` improved pooled RMSE (2.84 -> 2.76) and
+rank correlation (0.443 -> 0.469), but on the decisions that matter the
+evidence is flat: the ten highest projections averaged 5.15 actual points with
+no form term versus 4.88 at weight 0.5 (and 4.47 at 0.25) -- a 40-player sample,
+i.e. noise either way. Captain points moved 3.25 -> 3.50 on four gameweeks.
+
+So form is exposed rather than trusted: `--form-blend` sets the weight, and
+every transfer recommendation prints what the same move is worth with the form
+term switched off. A move whose gain disappears without form is not a move.
+
+## Chip structure
+
+Every one of the 38 gameweeks has exactly 10 fixtures in this data, so there are
+no blank or double gameweeks to plan around. Triple Captain and Free Hit are
+therefore pure fixture/ceiling plays:
+
+* TC: best week is worth ~7.3 pts against a ~5.7 floor -- timing is worth ~1.6
+  points, i.e. pick the best premium fixture, do not wait for a peak.
+* FH: worth ~18-21 pts in any week once a Free Hit is forced to buy a legal
+  15-man squad (pricing a free-floating XI overstated it by ~4 pts). Timing is
+  worth ~3 points.
+
 ## Caveat
 
 Four gameweeks is a small sample, and availability (injury/news) cannot be

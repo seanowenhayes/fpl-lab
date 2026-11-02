@@ -139,6 +139,19 @@ class TestOptimiser(unittest.TestCase):
         if sq:
             self.assertTrue(S.is_valid_squad(sq, budget=100))
 
+    def test_tight_budget_still_fills_15(self):
+        """Regression: the feasibility check must cost the open slots, not the
+        cheapest player in any position (a 4.0m GK cannot fill a DEF slot)."""
+        players = []
+        for pos, n, cost in ((S.GK, 4, 40), (S.DEF, 8, 80), (S.MID, 8, 80), (S.FWD, 5, 80)):
+            for _ in range(n):
+                players.append(player(len(players), pos, 9.0 if cost == 80 else 1.0,
+                                      cost=cost))
+        budget = 2 * 40 + 13 * 80          # exactly the cheapest legal 15
+        sq, _ = S.optimise_squad(players, budget=budget, iterations=0)
+        self.assertEqual(len(sq), 15)
+        self.assertTrue(S.is_valid_squad(sq, budget=budget))
+
 
 if __name__ == "__main__":
     unittest.main()
