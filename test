@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run the test suite.   ./test   |   ./test -v   |   ./test TestNoLeakage
+set -euo pipefail
+cd "$(dirname "$0")"
+if [ $# -eq 0 ]; then
+  exec python3 -m unittest discover -s tests
+fi
+exec python3 -m unittest discover -s tests "$@"

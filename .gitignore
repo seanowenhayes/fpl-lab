@@ -1,0 +1,7 @@
+.fpl-session.json
+__pycache__/
+*.pyc
+research/cache/
+fpl.db
+
+.DS_Store
