@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Weekly FPL check. See README.md.
+#
+#   ./weekly              full analysis
+#   ./weekly refresh      print the browser snippet to refresh account state
+#   ./weekly install      install the downloaded my-team.json, rebuild fpl.db
+#   ./weekly status       how fresh is the snapshot
+#   ./weekly data         rebuild fpl.db (then query it with ./sql)
+#   ./weekly backtest     is the projection engine any good? (walk-forward)
+#   ./weekly test         run the test suite
+#   ./weekly team|transfers|chips|bench|wildcard    one section only
+set -euo pipefail
+cd "$(dirname "$0")"
+
+case "${1:-}" in
+  refresh|snippet) python3 research/refresh_state.py --snippet ;;
+  install)         python3 research/refresh_state.py --install
+                   python3 research/build_db.py ;;
+  status)          python3 research/refresh_state.py --status ;;
+  data)            python3 research/build_db.py ;;
+  backtest)        python3 research/backtest.py ;;
+  test)            python3 -m unittest discover -s tests ;;
+  team|transfers|chips|bench|wildcard)
+                   python3 research/week.py --only "$1" ;;
+  "")              python3 research/week.py ;;
+  -h|--help|help)
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)               echo "unknown command: $1" >&2; exit 1 ;;
+esac
