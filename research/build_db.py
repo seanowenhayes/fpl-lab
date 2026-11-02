@@ -25,6 +25,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,19 +40,24 @@ ODDS_SEASONS = ["2122", "2223", "2324", "2425", "2526", "2627"]
 ODDS_BASE = "https://www.football-data.co.uk/mmz4281"
 
 
-def get(path, cache_name=None, ttl=None):
+def get(path, cache_name=None, ttl=3600):
+    """Fetch an API path, caching to ``research/cache/<cache_name>`` for ``ttl``.
+
+    ``ttl`` used to be ignored, so a rebuild replayed whatever was cached on
+    first run -- that is how fpl.db ended up three gameweeks behind the live
+    season. ``ttl=None`` means cache forever (only for immutable payloads).
+    """
+    fp = None
     if cache_name:
         os.makedirs(CACHE, exist_ok=True)
         fp = os.path.join(CACHE, cache_name)
-        if os.path.exists(fp) and ttl is None:
+        if os.path.exists(fp) and (ttl is None or (time.time() - os.path.getmtime(fp)) < ttl):
             return json.load(open(fp))
-        if os.path.exists(fp) and ttl and os.path.getmtime(fp) > 0:
-            pass
     req = urllib.request.Request(API + path, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.load(r)
-    if cache_name:
-        json.dump(data, open(os.path.join(CACHE, cache_name), "w"))
+    if fp:
+        json.dump(data, open(fp, "w"))
     return data
 
 
@@ -254,8 +260,8 @@ def build(verbose=True):
     con.executescript(SCHEMA)
     cur = con.cursor()
 
-    boot = get("/bootstrap-static/", "bootstrap.json")
-    fixtures = get("/fixtures/", "fixtures.json")
+    boot = get("/bootstrap-static/", "bootstrap.json", ttl=300)
+    fixtures = get("/fixtures/", "fixtures.json", ttl=300)
 
     cur.executemany(
         "INSERT INTO teams VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

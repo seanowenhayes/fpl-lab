@@ -105,7 +105,9 @@ def status():
     print(f"  captured      : {snap.get('_captured') or 'unknown'}")
     print(f"  picks updated : {snap.get('picks_last_updated') or 'unknown'}")
     print(f"  bank          : £{t['bank'] / 10:.1f}m   squad £{t['value'] / 10:.1f}m")
-    print(f"  free transfers: {t['limit']}   hit already taken: {t['cost']}")
+    print(f"  free transfers: {t['limit']}   transfers made this GW: {t['made']}")
+    if t.get('cost'):
+        print(f"  (cost {t['cost']} reported for the gameweek being scored, not a hit ahead of you)")
     print(f"  chips         : {snap.get('chips')}")
     if age > 86400:
         print("  WARNING: older than a day -- refresh before trusting it")

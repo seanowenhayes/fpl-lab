@@ -27,86 +27,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import fernandes_2for1 as F
+import squad as S
 from fernandes_2for1 import (GK, DEF, MID, FWD, get, project, load_squad,
                              best_xi_detail)
 
 
-def best_free_xi(proj, cost, club, budget, cap=3):
-    """Best legal XI from the whole player pool under budget and a per-club cap.
+def best_free_squad(proj, el, budget, iterations=4000, seed=7):
+    """Best legal 15 a Free Hit could own, then the best XI + captain from it.
 
-    Greedy by projected points, then single-swap improvement. Not guaranteed
-    optimal, but stable week-to-week, which is all a calendar needs.
+    A Free Hit still has to name 15 players inside the budget, so the four bench
+    slots cost money. Pricing an unconstrained XI overstates the chip.
     """
-    cand = {}
-    for p in (GK, DEF, MID, FWD):
-        ids = [i for i in proj if proj[i] > 0]
-        ids.sort(key=lambda i: -proj[i])
-        cand[p] = [i for i in ids if F._IDX[i] == p][:45]
-
-    best = None
-    for dcount in range(3, 6):
-        for mcount in range(2, 6):
-            fcount = 10 - dcount - mcount
-            if not (1 <= fcount <= 3):
-                continue
-            need = {GK: 1, DEF: dcount, MID: mcount, FWD: fcount}
-            picks, spent, clubs = [], 0, {}
-
-            # fill greedily by projected points, respecting every constraint
-            for p, n in need.items():
-                taken = 0
-                for i in cand[p]:
-                    if taken >= n:
-                        break
-                    if i in picks:
-                        continue
-                    if clubs.get(club[i], 0) >= cap:
-                        continue
-                    if spent + cost[i] > budget:
-                        continue
-                    picks.append(i)
-                    spent += cost[i]
-                    clubs[club[i]] = clubs.get(club[i], 0) + 1
-                    taken += 1
-            if len(picks) != 11:
-                continue
-            # single-swap improvement
-            improved = True
-            while improved:
-                improved = False
-                for out in list(picks):
-                    for p in need:
-                        if F._IDX[out] != p:
-                            continue
-                        for i in cand[p]:
-                            if i in picks:
-                                continue
-                            if clubs.get(club[i], 0) + (1 if club[i] != club[out] else 0) > cap:
-                                continue
-                            if spent - cost[out] + cost[i] > budget:
-                                continue
-                            if proj[i] <= proj[out]:
-                                continue
-                            picks[picks.index(out)] = i
-                            spent += cost[i] - cost[out]
-                            clubs[club[out]] -= 1
-                            clubs[club[i]] = clubs.get(club[i], 0) + 1
-                            improved = True
-                            break
-                        if improved:
-                            break
-                    if improved:
-                        break
-            score = sum(proj[i] for i in picks)
-            if best is None or score > best[0]:
-                best = (score, list(picks))
-    return best if best else (0.0, [])
+    players = [{"id": i, "pos": el[i]["element_type"], "club": el[i]["team"],
+                "cost": el[i]["now_cost"], "proj": p}
+               for i, p in proj.items() if p > 0]
+    squad, _ = S.optimise_squad(players, budget=budget, max_per_team=3,
+                                bench_weight=0.15, iterations=iterations, seed=seed)
+    xi = S.best_xi(squad, bench_weight=0.15)
+    return (xi.score if xi else 0.0), [p["id"] for p in squad]
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--from", dest="start", type=int, default=8)
-    ap.add_argument("--to", dest="end", type=int, default=19)
+    ap.add_argument("--from", dest="start", type=int, default=None,
+                    help="first gameweek (default: the next one)")
+    ap.add_argument("--to", dest="end", type=int, default=None,
+                    help="last gameweek (default: 19, when the first chip set expires)")
     a = ap.parse_args()
 
     boot = get("/bootstrap-static/")
@@ -114,6 +60,11 @@ def main():
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
     F._IDX = {e["id"]: e["element_type"] for e in boot["elements"]}
+
+    if a.start is None:
+        a.start = next(e["id"] for e in boot["events"] if e["is_next"])
+    if a.end is None:
+        a.end = max(a.start, 19)
 
     entry = json.load(open(os.path.join(os.path.dirname(HERE), ".fpl.json")))["entry_id"]
     squad, bank, purchases, meta = load_squad(entry)
@@ -131,8 +82,7 @@ def main():
         xi = best_xi_detail(squad, proj)
         mine = xi.score if xi else 0.0
         cap_i = xi.captain["id"] if xi else max(squad, key=lambda i: proj[i])
-        free_score, free_xi = best_free_xi(proj, {i: el[i]["now_cost"] for i in el},
-                                           {i: el[i]["team"] for i in el}, budget)
+        free_score, _free_squad = best_free_squad(proj, el, budget, seed=1000 + gw)
         rows.append({
             "gw": gw,
             "cap": el[cap_i]["web_name"], "cap_p": proj[cap_i],
@@ -179,7 +129,7 @@ def main():
     # who you would actually want wearing the armband in the TC week
     proj, *_ = project(boot, fixtures, pair[0]["gw"])
     top = sorted((i for i in proj if proj[i] > 0), key=lambda i: -proj[i])[:6]
-    print(f"\n  best TC targets in GW{pair[0]['gw']} (buyable with your 3 FTs):")
+    print(f"\n  best TC targets in GW{pair[0]['gw']} (you have {meta.get('ft')} FT):")
     for i in top:
         e = el[i]
         owned = " *owned" if i in squad else ""

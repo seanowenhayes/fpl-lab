@@ -148,6 +148,16 @@ def _cheapest_by_pos(players):
     return out
 
 
+def _min_completion_cost(need, cheap):
+    """Cheapest legal way to fill the remaining per-position slots.
+
+    Using the cheapest player in *any* position under-estimates the cost of the
+    slots still open (a 4.0m goalkeeper cannot fill a defender slot), which let
+    the greedy pass over-spend and then fail to complete the squad.
+    """
+    return sum(cheap.get(pos, 0) * n for pos, n in need.items() if n > 0)
+
+
 def _greedy_init(players, budget, max_per_team, require, cheap):
     """Build a legal 15 by projected points, keeping the budget feasible.
 
@@ -167,7 +177,6 @@ def _greedy_init(players, budget, max_per_team, require, cheap):
         clubs[p["club"]] = clubs.get(p["club"], 0) + 1
         spent += p["cost"]
 
-    floor_cost = min(cheap.values())
     for p in sorted(players, key=lambda q: -q["proj"]):
         if not any(need.values()):
             break
@@ -177,8 +186,9 @@ def _greedy_init(players, budget, max_per_team, require, cheap):
             continue
         if any(q["id"] == p["id"] for q in squad):
             continue
-        remaining_after = sum(need.values()) - 1
-        if spent + p["cost"] + remaining_after * floor_cost > budget:
+        after = dict(need)
+        after[p["pos"]] -= 1
+        if spent + p["cost"] + _min_completion_cost(after, cheap) > budget:
             continue
         squad.append(p)
         need[p["pos"]] -= 1
@@ -197,7 +207,9 @@ def _greedy_init(players, budget, max_per_team, require, cheap):
                 continue
             if any(q["id"] == p["id"] for q in squad):
                 continue
-            if spent + p["cost"] > budget:
+            after = dict(need)
+            after[p["pos"]] -= 1
+            if spent + p["cost"] + _min_completion_cost(after, cheap) > budget:
                 continue
             squad.append(p)
             need[p["pos"]] -= 1
