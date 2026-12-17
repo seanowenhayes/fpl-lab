@@ -147,6 +147,59 @@ class TestProjection(unittest.TestCase):
         self.assertEqual(single[20][5], 0.0)
 
 
+class TestSimulationCoherence(unittest.TestCase):
+    """Each Monte Carlo draw must be a match that could actually happen."""
+
+    FIX = [(5, 2, True)]
+
+    def draws(self, row, n=40000, seed=1):
+        import numpy as np
+        return D.simulate_draws(row, FakeTeamModel(), self.FIX, n,
+                                np.random.default_rng(seed))
+
+    def test_mean_matches_analytical_projection_for_a_rotation_player(self):
+        # plays 60% of the time, starts 40%: exp_min = 90*.4 + 25*.2 = 41
+        row = dict(player_row(10, 1), pany=0.6, p60=0.4, exp_min=41.0)
+        fx = pd.DataFrame([{"event": 5, "team_h": 1, "team_a": 2}])
+        proj, _ = D.project_players(pd.DataFrame([row]), FakeTeamModel(), fx, [5])
+        self.assertAlmostEqual(self.draws(row).mean(), proj[10][5], delta=0.05)
+
+    def test_player_who_does_not_play_scores_nothing(self):
+        import numpy as np
+        row = dict(player_row(10, 1), pany=0.5, p60=0.5, exp_min=45.0,
+                   yellow_rate=0.0, red_rate=0.0, pen_pts=0.0)
+        t = self.draws(row)
+        # half the draws he does not play; none of those may carry points
+        self.assertAlmostEqual(float(np.mean(t == 0)), 0.5, delta=0.05)
+        self.assertTrue(np.all(t >= 0))
+
+    def test_defender_cannot_keep_a_clean_sheet_and_concede(self):
+        import numpy as np
+        row = dict(player_row(10, 1, pos=2), goal_rate=0.0, assist_rate=0.0,
+                   bonus_rate=0.0, dc_prob=0.0, yellow_rate=0.0)
+        t = self.draws(row)
+        # always starts: 2 appearance + 4 CS = 6, else 2 - floor(conceded/2).
+        # An independent CS draw would produce 5 (CS and conceded two).
+        self.assertTrue(set(np.unique(t)) <= {6.0, 2.0, 1.0, 0.0, -1.0, -2.0, -3.0})
+        self.assertAlmostEqual(float(np.mean(t == 6)), np.exp(-1.0), delta=0.01)
+
+
+class TestSeasons(unittest.TestCase):
+    def test_previous_seasons_exclude_the_one_in_progress(self):
+        con = sqlite3.connect(":memory:")
+        con.executescript("""
+            CREATE TABLE events (id INTEGER, deadline_time TEXT);
+            INSERT INTO events VALUES (1, '2026-08-21T17:30:00Z');
+            CREATE TABLE player_gw_hist (season TEXT);
+            INSERT INTO player_gw_hist VALUES ('2024-25'), ('2025-26'), ('2026-27');
+        """)
+        try:
+            self.assertEqual(D.current_season(con), "2026-27")
+            self.assertEqual(D.previous_seasons(con, 2), ["2025-26", "2024-25"])
+        finally:
+            con.close()
+
+
 class TestBacktestCli(unittest.TestCase):
     def test_missing_history_says_how_to_fix_it(self):
         con = sqlite3.connect(":memory:")
