@@ -164,6 +164,9 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 - `ds_hist.py` — grades `ds_model.py` on the three xG seasons, paired
   against the shipped model on identical player-gameweeks, plus a decision
   replay of the two head to head.
+- `planner.py` (`./weekly plan`) — solves the next N gameweeks at once as a
+  MILP: when to bank a free transfer, when a -4 pays, and the order of moves.
+  Decay and bench weight are untested guesses; act on this week's row only.
 - `transfers.py` — enumerates every legal 1- and 2-transfer variant,
   projects the next N gameweeks, picks best XI and captain, and prints a
   HOLD / do-it verdict. `--top`, `--horizon`, `--gw`.
@@ -320,7 +323,7 @@ See `research/FINDINGS.md`.
 ## Tests
 
 ```bash
-./test                          # 80 tests, stdlib unittest, no network
+./test                          # 86 tests, stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```

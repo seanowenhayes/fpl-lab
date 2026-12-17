@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Multi-gameweek transfer planner: when to move, not only what to buy.
+
+    python3 research/planner.py                  # next 5 gameweeks
+    python3 research/planner.py --horizon 6 --decay 0.85
+    python3 research/planner.py --max-hits 0     # never take a -4
+
+`transfers.py` and the decision replay look one gameweek at a time, so they
+cannot see that banking a free transfer this week buys two next week, or that a
+player worth buying in three weeks is cheaper to buy now. This solves the whole
+horizon at once as a mixed-integer program, using the shipped projection
+(`projection.project`) for every gameweek separately:
+
+    per gameweek t     squad x, starting XI y, captain c, buys b, sells s
+    squad              15 = 2/5/5/3, at most 3 per club, legal XI shape, captain in XI
+    money              bank + sales - purchases >= 0 at every t, sales at your
+                       real selling price (players bought inside the horizon
+                       sell at what they cost: price changes are not modelled)
+    free transfers     ft[t+1] <= ft[t] - used[t] + 1, capped at 5, so banking
+                       is a decision; transfers beyond the free ones cost 4 each
+    objective          sum_t decay^t * (XI points + captain + bench_weight * bench)
+                       - 4 * hits
+
+Untested choices, stated rather than hidden: `--decay` (default 0.9) discounts
+later gameweeks because their projections are noisier, and `--bench-weight`
+(0.1) values bench cover. Neither has been through the decision replay, which
+plans one week at a time and cannot score this yet. Treat the plan as a
+schedule to re-solve every week, and act only on this week's moves.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+from scipy.sparse import coo_matrix
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import projection as P  # noqa: E402
+import squad as S  # noqa: E402
+
+FT_CAP = 5
+HIT = 4.0
+XI_BOUNDS = {S.GK: (1, 1), S.DEF: (3, 5), S.MID: (3, 5), S.FWD: (1, 3)}
+
+
+def plan(players, proj, squad, bank, selling, ft0, horizon, decay=0.9,
+         bench_weight=0.1, max_hits=None, allow_transfers=True, time_limit=60):
+    """Solve the horizon.
+
+    ``players``  {id: {"pos", "club", "price"}}   (price in 0.1m)
+    ``proj``     {id: [points for t in 0..horizon-1]}
+    ``squad``    current 15 ids; ``bank`` in 0.1m; ``selling`` {id: price}
+    ``ft0``      free transfers available this week
+
+    Returns {"weeks": [...], "objective": float} or None if infeasible.
+    """
+    ids = sorted(players)
+    n, T = len(ids), horizon
+    cur = np.array([1.0 if i in squad else 0.0 for i in ids])
+    buy = np.array([float(players[i]["price"]) for i in ids])
+    sell = np.array([float(selling.get(i, players[i]["price"])) if i in squad
+                     else float(players[i]["price"]) for i in ids])
+    pts = np.array([[proj.get(i, [0.0] * T)[t] for t in range(T)] for i in ids])
+
+    # variable layout: five n-blocks per week, then three scalars per week
+    X, Y, C, B, SL = range(5)
+
+    def v(kind, t, i):
+        return (t * 5 + kind) * n + i
+
+    base = 5 * n * T
+    U, H, F = (lambda t: base + 3 * t), (lambda t: base + 3 * t + 1), \
+        (lambda t: base + 3 * t + 2)
+    nv = base + 3 * T
+
+    c = np.zeros(nv)
+    for t in range(T):
+        w = decay ** t
+        for k in range(n):
+            # y gets the XI points, x the bench share; y counts once net of bench
+            c[v(Y, t, k)] -= w * pts[k, t] * (1.0 - bench_weight)
+            c[v(X, t, k)] -= w * pts[k, t] * bench_weight
+            c[v(C, t, k)] -= w * pts[k, t]
+        c[H(t)] += HIT
+
+    integrality = np.ones(nv)
+    for t in range(T):
+        integrality[F(t)] = 0
+    lb, ub = np.zeros(nv), np.ones(nv)
+    for t in range(T):
+        ub[U(t)] = FT_CAP
+        ub[H(t)] = 15 if max_hits is None else max_hits
+        ub[F(t)] = FT_CAP
+    lb[F(0)] = ub[F(0)] = min(ft0, FT_CAP)
+    if not allow_transfers:
+        for t in range(T):
+            for k in range(n):
+                ub[v(B, t, k)] = ub[v(SL, t, k)] = 0
+
+    rows, cols, vals, lo, hi = [], [], [], [], []
+    r = [0]
+
+    def add(terms, low, high):
+        for col, val in terms:
+            rows.append(r[0])
+            cols.append(col)
+            vals.append(val)
+        lo.append(low)
+        hi.append(high)
+        r[0] += 1
+
+    pos = [players[i]["pos"] for i in ids]
+    club = [players[i]["club"] for i in ids]
+    clubs = sorted(set(club))
+    for t in range(T):
+        for k in range(n):
+            # squad balance and you can only sell what you hold
+            prev = [(v(X, t - 1, k), -1.0)] if t else []
+            add([(v(X, t, k), 1.0), (v(B, t, k), -1.0), (v(SL, t, k), 1.0)] + prev,
+                0.0 if t else cur[k], 0.0 if t else cur[k])
+            add([(v(SL, t, k), 1.0)] + ([(v(X, t - 1, k), -1.0)] if t else []),
+                -np.inf, 0.0 if t else cur[k])
+            add([(v(Y, t, k), 1.0), (v(X, t, k), -1.0)], -np.inf, 0.0)
+            add([(v(C, t, k), 1.0), (v(Y, t, k), -1.0)], -np.inf, 0.0)
+        add([(v(X, t, k), 1.0) for k in range(n)], 15, 15)
+        add([(v(Y, t, k), 1.0) for k in range(n)], 11, 11)
+        add([(v(C, t, k), 1.0) for k in range(n)], 1, 1)
+        for p, need in S.SQUAD_SHAPE.items():
+            add([(v(X, t, k), 1.0) for k in range(n) if pos[k] == p], need, need)
+            low, high = XI_BOUNDS[p]
+            add([(v(Y, t, k), 1.0) for k in range(n) if pos[k] == p], low, high)
+        for cl in clubs:
+            add([(v(X, t, k), 1.0) for k in range(n) if club[k] == cl], 0, 3)
+        # money is cumulative: bank + every sale so far - every purchase so far
+        add([(v(SL, tau, k), sell[k]) for tau in range(t + 1) for k in range(n)]
+            + [(v(B, tau, k), -buy[k]) for tau in range(t + 1) for k in range(n)],
+            -float(bank), np.inf)
+        # transfers = free ones used + hits; free ones come from the bank
+        add([(v(B, t, k), 1.0) for k in range(n)] + [(U(t), -1.0), (H(t), -1.0)], 0, 0)
+        add([(U(t), 1.0), (F(t), -1.0)], -np.inf, 0)
+        if t + 1 < T:
+            add([(F(t + 1), 1.0), (F(t), -1.0), (U(t), 1.0)], -np.inf, 1.0)
+
+    A = coo_matrix((vals, (rows, cols)), shape=(r[0], nv)).tocsr()
+    res = milp(c=c, integrality=integrality, bounds=Bounds(lb, ub),
+               constraints=LinearConstraint(A, np.array(lo), np.array(hi)),
+               options={"time_limit": time_limit, "mip_rel_gap": 1e-4})
+    if res.x is None:
+        return None
+    x = np.round(res.x).astype(float)
+    weeks = []
+    for t in range(T):
+        squad_t = [ids[k] for k in range(n) if x[v(X, t, k)] > 0.5]
+        xi = [ids[k] for k in range(n) if x[v(Y, t, k)] > 0.5]
+        cap = next(ids[k] for k in range(n) if x[v(C, t, k)] > 0.5)
+        weeks.append({
+            "squad": squad_t, "xi": xi, "captain": cap,
+            "in": [ids[k] for k in range(n) if x[v(B, t, k)] > 0.5],
+            "out": [ids[k] for k in range(n) if x[v(SL, t, k)] > 0.5],
+            "hits": int(x[H(t)]), "ft": float(res.x[F(t)]),
+            "xi_pts": float(sum(pts[ids.index(i), t] for i in xi)
+                            + pts[ids.index(cap), t]),
+        })
+    return {"weeks": weeks, "objective": -float(res.fun), "status": res.message}
+
+
+def candidate_pool(elements, proj_mean, squad, per_pos=40):
+    """Current squad plus the best ``per_pos`` per position by horizon mean."""
+    keep = set(squad)
+    for p in S.SQUAD_SHAPE:
+        cand = sorted((e for e in elements if e["element_type"] == p
+                       and e["status"] != "u"),
+                      key=lambda e: -proj_mean.get(e["id"], 0.0))
+        keep.update(e["id"] for e in cand[:per_pos])
+    return keep
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--horizon", type=int, default=5)
+    ap.add_argument("--decay", type=float, default=0.9)
+    ap.add_argument("--bench-weight", type=float, default=0.1)
+    ap.add_argument("--max-hits", type=int, default=None,
+                    help="cap on -4s per gameweek (default: none)")
+    ap.add_argument("--pool", type=int, default=40,
+                    help="candidates per position besides your own players")
+    ap.add_argument("--gw", type=int, default=None)
+    a = ap.parse_args()
+
+    boot = P.get("/bootstrap-static/")
+    fixtures = P.get("/fixtures/")
+    gw = a.gw or next(e["id"] for e in boot["events"] if e["is_next"])
+    gws = [g for g in range(gw, gw + a.horizon) if g <= 38]
+    el = {e["id"]: e for e in boot["elements"]}
+    short = {t["id"]: t["short_name"] for t in boot["teams"]}
+
+    per_gw = [P.project(boot, fixtures, g)[0] for g in gws]
+    proj = {i: [w.get(i, 0.0) for w in per_gw] for i in el}
+    mean = {i: sum(v) / len(v) for i, v in proj.items()}
+
+    squad, bank, _paid, meta = P.load_squad(None)
+    ft0 = meta.get("ft")
+    if ft0 is None:
+        ft0 = 1
+        print("free transfers unknown (no snapshot): assuming 1")
+    selling = meta.get("selling") or {}
+    pool = candidate_pool(boot["elements"], mean, squad, a.pool)
+    players = {i: {"pos": el[i]["element_type"], "club": el[i]["team"],
+                   "price": el[i]["now_cost"]} for i in pool}
+
+    print(f"planning GW{gws[0]}-{gws[-1]} | {len(pool)} candidates | bank "
+          f"{bank / 10:.1f}m | {ft0} FT | decay {a.decay} | state: {meta['source']}",
+          flush=True)
+    kw = dict(decay=a.decay, bench_weight=a.bench_weight, max_hits=a.max_hits)
+    best = plan(players, proj, squad, bank, selling, ft0, len(gws), **kw)
+    hold = plan(players, proj, squad, bank, selling, ft0, len(gws),
+                allow_transfers=False, **kw)
+    if best is None or hold is None:
+        print("no feasible plan", file=sys.stderr)
+        return 1
+
+    def name(i):
+        return f"{el[i]['web_name']} ({short[el[i]['team']]})"
+
+    print(f"\n{'GW':<5}{'FT':>4}{'hits':>6}{'XI pts':>8}{'hold':>7}  moves / captain")
+    for t, (wk, hw) in enumerate(zip(best["weeks"], hold["weeks"])):
+        moves = ", ".join(f"{name(o)} -> {name(i)}"
+                          for o, i in zip(sorted(wk["out"], key=lambda x: el[x]["element_type"]),
+                                          sorted(wk["in"], key=lambda x: el[x]["element_type"])))
+        print(f"{gws[t]:<5}{wk['ft']:>4.0f}{-4 * wk['hits']:>6}{wk['xi_pts']:>8.2f}"
+              f"{hw['xi_pts']:>7.2f}  {moves or 'bank'} | C {el[wk['captain']]['web_name']}")
+    gain = sum(w["xi_pts"] for w in best["weeks"]) - 4 * sum(w["hits"] for w in best["weeks"])
+    base = sum(w["xi_pts"] for w in hold["weeks"])
+    print(f"\nplan {gain:.1f} vs hold {base:.1f} projected points over "
+          f"{len(gws)} GWs, net of hits ({gain - base:+.1f})")
+    first = best["weeks"][0]
+    if first["in"]:
+        print(f"this week: {len(first['in'])} transfer(s), "
+              f"{first['hits']} hit(s). Re-run next week before acting on later rows.")
+    elif ft0 == 0:
+        print("this week: no free transfer and no move worth a hit. Re-run next week.")
+    else:
+        print("this week: bank the free transfer. Re-run next week.")
+    print("Captains are picked on mean projection only (no ceiling), which can "
+          "favour a\nhigh-floor goalkeeper; check the armband with ./weekly lineup.")
+    print("Not validated by the decision replay yet; decay and bench weight are "
+          "untested guesses.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
