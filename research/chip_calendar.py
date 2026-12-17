@@ -71,8 +71,13 @@ def main():
     budget = sum(el[i]["now_cost"] for i in squad) + bank
 
     chips = meta.get("chips") or {}
-    live = {k: v for k, v in chips.items() if "available" in str(v)}
+    live = {k: v for k, v in chips.items()
+            if v == "available" or str(v).startswith("blocked")}
+    tc_live, fh_live = "3xc" in live, "freehit" in live
     print(f"chip window GW{a.start}-{a.end} | chips available: {sorted(live)}")
+    if not (tc_live or fh_live):
+        print("  Triple Captain and Free Hit are both used -- nothing to time.")
+        return
     print(f"squad £{sum(el[i]['now_cost'] for i in squad)/10:.1f}m + bank "
           f"£{bank/10:.1f}m = £{budget/10:.1f}m FH budget\n")
 
@@ -82,7 +87,10 @@ def main():
         xi = best_xi_detail(squad, proj)
         mine = xi.score if xi else 0.0
         cap_i = xi.captain["id"] if xi else max(squad, key=lambda i: proj[i])
-        free_score, _free_squad = best_free_squad(proj, el, budget, seed=1000 + gw)
+        if fh_live:
+            free_score, _free_squad = best_free_squad(proj, el, budget, seed=1000 + gw)
+        else:
+            free_score = mine
         rows.append({
             "gw": gw,
             "cap": el[cap_i]["web_name"], "cap_p": proj[cap_i],
@@ -90,27 +98,55 @@ def main():
             "mean_cs": mcs, "mean_lam": ml,
         })
 
-    rows_tc = sorted(rows, key=lambda r: -r["cap_p"])
-    rows_fh = sorted(rows, key=lambda r: -r["fh"])
-
-    print(f"{'GW':>3} {'captain':<14}{'cap proj':>9}{'TC extra':>9}"
-          f"{'your XI':>9}{'FH XI':>8}{'FH gain':>9}")
+    hdr = f"{'GW':>3} {'captain':<14}{'cap proj':>9}"
+    if tc_live:
+        hdr += f"{'TC extra':>9}"
+    hdr += f"{'your XI':>9}"
+    if fh_live:
+        hdr += f"{'FH XI':>8}{'FH gain':>9}"
+    print(hdr)
     for r in rows:
-        print(f"{r['gw']:>3} {r['cap']:<14}{r['cap_p']:>9.2f}{r['cap_p']:>9.2f}"
-              f"{r['mine']:>9.2f}{r['free']:>8.2f}{r['fh']:>9.2f}")
+        line = f"{r['gw']:>3} {r['cap']:<14}{r['cap_p']:>9.2f}"
+        if tc_live:
+            line += f"{r['cap_p']:>9.2f}"
+        line += f"{r['mine']:>9.2f}"
+        if fh_live:
+            line += f"{r['free']:>8.2f}{r['fh']:>9.2f}"
+        print(line)
 
-    best_tc = rows_tc[0]
-    best_fh = rows_fh[0]
+    # A "blocked" chip is held but another chip is active in the coming GW,
+    # so it can only be played from the week after.
+    def window(chip):
+        if str(chips.get(chip)).startswith("blocked"):
+            return [r for r in rows if r["gw"] != a.start]
+        return rows
 
-    # chips cannot share a gameweek, so pick the best non-colliding pair
-    pair = max(((t, f) for t in rows for f in rows if t["gw"] != f["gw"]),
-               key=lambda p: p[0]["cap_p"] + p[1]["fh"])
-    naive = best_tc["cap_p"] + best_fh["fh"]
-    print(f"TRIPLE CAPTAIN -> GW{best_tc['gw']} on {best_tc['cap']} "
-          f"(+{best_tc['cap_p']:.2f} pts)")
-    print(f"FREE HIT -> GW{best_fh['gw']} (+{best_fh['fh']:.2f} pts over your own XI)")
-    if best_tc["gw"] == best_fh["gw"]:
-        t, f = pair
+    tc_rows, fh_rows = window("3xc"), window("freehit")
+    if (tc_live and not tc_rows) or (fh_live and not fh_rows):
+        print("  no gameweek left in the window for the remaining chip(s)")
+        return
+    best_tc = max(tc_rows, key=lambda r: r["cap_p"]) if tc_live else None
+    best_fh = max(fh_rows, key=lambda r: r["fh"]) if fh_live else None
+
+    if best_tc:
+        print(f"TRIPLE CAPTAIN -> GW{best_tc['gw']} on {best_tc['cap']} "
+              f"(+{best_tc['cap_p']:.2f} pts)")
+    else:
+        print(f"TRIPLE CAPTAIN -> used ({chips.get('3xc')})")
+    if best_fh:
+        print(f"FREE HIT -> GW{best_fh['gw']} (+{best_fh['fh']:.2f} pts over your own XI)")
+        if str(chips.get("freehit")).startswith("blocked"):
+            print(f"  (blocked in GW{a.start}: another chip is active that week)")
+    else:
+        print(f"FREE HIT -> used ({chips.get('freehit')})")
+
+    tc_gw = best_tc["gw"] if best_tc else None
+    if best_tc and best_fh and best_tc["gw"] == best_fh["gw"]:
+        # chips cannot share a gameweek, so pick the best non-colliding pair
+        t, f = max(((t, f) for t in tc_rows for f in fh_rows if t["gw"] != f["gw"]),
+                   key=lambda p: p[0]["cap_p"] + p[1]["fh"])
+        naive = best_tc["cap_p"] + best_fh["fh"]
+        tc_gw = t["gw"]
         print(f"\n  both peak in GW{best_tc['gw']} -- one chip per gameweek, so the best"
               f" non-colliding split is:")
         print(f"    FREE HIT  GW{f['gw']}  (+{f['fh']:.2f})")
@@ -118,24 +154,27 @@ def main():
         print(f"    total {t['cap_p'] + f['fh']:.2f} vs {naive:.2f} if they could stack "
               f"(gain {t['cap_p'] + f['fh'] - naive:+.2f})")
 
-    print(f"\n  TC spread across the window: {min(r['cap_p'] for r in rows):.2f} - "
-          f"{max(r['cap_p'] for r in rows):.2f} (mean "
-          f"{sum(r['cap_p'] for r in rows)/len(rows):.2f})")
-    print(f"  FH spread: {min(r['fh'] for r in rows):+.2f} to "
-          f"{max(r['fh'] for r in rows):+.2f}")
-    print("  -> FH is far more week-sensitive than TC here; time the Free Hit,")
-    print("     and take the best captain fixture available for the TC.")
+    if tc_live:
+        print(f"\n  TC spread across the window: {min(r['cap_p'] for r in tc_rows):.2f} - "
+              f"{max(r['cap_p'] for r in tc_rows):.2f} (mean "
+              f"{sum(r['cap_p'] for r in tc_rows)/len(tc_rows):.2f})")
+    if fh_live:
+        print(f"  FH spread: {min(r['fh'] for r in fh_rows):+.2f} to "
+              f"{max(r['fh'] for r in fh_rows):+.2f}")
+    if tc_live and fh_live:
+        print("  -> FH is far more week-sensitive than TC here; time the Free Hit,")
+        print("     and take the best captain fixture available for the TC.")
 
-    # who you would actually want wearing the armband in the TC week
-    proj, *_ = project(boot, fixtures, pair[0]["gw"])
-    top = sorted((i for i in proj if proj[i] > 0), key=lambda i: -proj[i])[:6]
-    print(f"\n  best TC targets in GW{pair[0]['gw']} (you have {meta.get('ft')} FT):")
-    for i in top:
-        e = el[i]
-        owned = " *owned" if i in squad else ""
-        print(f"    {e['web_name']:<16}{short[e['team']]:<4}£{e['now_cost']/10:>5.1f}m "
-              f"{proj[i]:>5.2f}{owned}")
-
+    if tc_live:
+        # who you would actually want wearing the armband in the TC week
+        proj, *_ = project(boot, fixtures, tc_gw)
+        top = sorted((i for i in proj if proj[i] > 0), key=lambda i: -proj[i])[:6]
+        print(f"\n  best TC targets in GW{tc_gw} (you have {meta.get('ft')} FT):")
+        for i in top:
+            e = el[i]
+            owned = " *owned" if i in squad else ""
+            print(f"    {e['web_name']:<16}{short[e['team']]:<4}£{e['now_cost']/10:>5.1f}m "
+                  f"{proj[i]:>5.2f}{owned}")
 
 if __name__ == "__main__":
     main()

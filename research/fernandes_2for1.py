@@ -21,10 +21,13 @@ import argparse
 import json
 import math
 import os
+import sqlite3
 import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+DB = os.path.join(ROOT, "fpl.db")
 sys.path.insert(0, HERE)
 
 import squad as S  # noqa: E402
@@ -38,18 +41,104 @@ POS_NAME = S.POS_NAME
 SQUAD_SHAPE = S.SQUAD_SHAPE
 
 SHRINK_K = 3.0            # pseudo-games pulling a player's rate to the positional mean
+                          # Flat between 3 and 30 on five seasons of history
+                          # (0.010 pooled MAE across the whole range), so this is
+                          # left alone rather than tuned to a grid edge.
 MIN_SHRINK = 6.0          # pseudo-games shrinking expected minutes
 MIN_PRIOR = 24.0          # prior expected minutes per team match
                           # (11 starters x 90 / 25-man squad = 39.6, but a
                           #  player who is averaging under a start is far more
                           #  likely to stay a substitute than to start: the
                           #  backtest puts the MAE-optimal prior near 24)
-FORM_BLEND = 0.5          # weight on FPL's own last-5-gameweek `form`
-                          # (research/backtest.py: blending model with form
-                          #  beats either alone on RMSE and rank correlation)
+                          # Confirmed on 174 gameweeks: played-only MAE is flat
+                          # from 21 to 30 (1.935) and rises below 18. Pooled MAE
+                          # keeps falling to the grid edge, but that is the
+                          # point mass of players who never got on the pitch
+                          # rewarding under-projection -- do not chase it.
+FORM_BLEND = 0.3          # weight on FPL's own last-5-gameweek `form`
+                          # Re-derived on five full seasons
+                          # (research/backtest_hist.py --sweep, 174 gameweeks,
+                          # 84,839 player-gameweeks): 0.3 is the pooled-MAE
+                          # optimum (1.505) and beats 0.5 on played-only MAE by
+                          # 0.031, 95% CI [0.028, 0.034], P(model better)=1.000.
+                          # Blending at all is now evidence-based: rho 0.504 at
+                          # 0 -> 0.547 at 0.3. Only rank correlation still
+                          # argues for 0.5 (rho 0.553), which is why 0.3-0.4 is
+                          # a plateau rather than a peak. The old 0.5 came from
+                          # four gameweeks.
+                          #
+                          # `form` is blended in as points-per-expected-game, NOT
+                          # rescaled by the minutes it was actually earned in.
+                          # That rescaling is the tidier decomposition (rate
+                          # blended into rate, minutes applied once) and it was
+                          # implemented and measured: on 105 gameweeks
+                          # played-only MAE is flat (1.912 vs 1.917) but rank
+                          # correlation falls 0.546 -> 0.519 and top-10 mean
+                          # actual 4.56 -> 4.44, and no blend weight recovers
+                          # it. Recent points-per-90 runs 5.16 for players
+                          # averaging under 45 min/GW against 3.55 for 75+, so
+                          # rescaling inflates anyone whose role just changed.
+                          # Keep the coupling; see FINDINGS.md.
 FORM_MIN_GAMES = 3        # do not blend before a team has this many matches
 CS_ELASTICITY = 0.55      # defender sensitivity to clean-sheet probability
 ATT_ELASTICITY = 0.45     # attacker sensitivity to team goal expectation
+
+USE_XG = True             # fit team ratings on expected goals when available
+                          # (`team_xg_by_fixture`, below). Measured on 105
+                          # gameweeks, 30,529 player-gameweeks: played-only MAE
+                          # 1.927 -> 1.922, top-10 mean actual 4.41 -> 4.57
+                          # (P=0.999), captain 6.07 -> 6.46. See FINDINGS.md.
+
+
+# ------------------------------------------------------------------ team xg
+def team_xg_by_fixture(con=None):
+    """{fixture_id: (xg_home, xg_away)} for finished fixtures, or {}.
+
+    A player's expected_goals is his own, so a team's is the sum over its
+    players for that gameweek. That is exact only when the team plays once in
+    the gameweek: ``/event/{gw}/live/`` aggregates a double gameweek into one
+    row per player, so a team playing twice cannot be split per fixture and
+    those fixtures are skipped rather than given the doubled total.
+
+    Returns {} when fpl.db is absent or has no xG yet, which makes the caller
+    fall back to actual goals -- the same thing the model did before.
+    """
+    own = con is None
+    if own:
+        if not os.path.exists(DB):
+            return {}
+        try:
+            con = sqlite3.connect(DB)
+        except sqlite3.Error:
+            return {}
+    try:
+        fx = con.execute("SELECT id, event, team_h, team_a FROM fixtures "
+                         "WHERE finished = 1").fetchall()
+        if not fx:
+            return {}
+        per_event = {}
+        for fid, ev, th, ta in fx:
+            per_event.setdefault((ev, th), []).append(fid)
+            per_event.setdefault((ev, ta), []).append(fid)
+        xg = {(ev, team): total for ev, team, total in con.execute(
+            "SELECT p.gw, e.team_id, SUM(p.expected_goals) FROM player_gw p "
+            "JOIN elements e ON e.id = p.element_id "
+            "WHERE p.expected_goals IS NOT NULL GROUP BY p.gw, e.team_id")}
+        out = {}
+        for fid, ev, th, ta in fx:
+            if len(per_event[(ev, th)]) != 1 or len(per_event[(ev, ta)]) != 1:
+                continue
+            h, a = xg.get((ev, th)), xg.get((ev, ta))
+            if h is None or a is None:
+                continue
+            out[fid] = (h, a)
+        return out
+    except sqlite3.Error:
+        return {}
+    finally:
+        if own and con is not None:
+            con.close()
+
 
 
 def get(path):
@@ -59,9 +148,16 @@ def get(path):
 
 
 # ------------------------------------------------------------------ projections
-def build_ratings(boot, fixtures):
-    """Fit the ratings model on finished matches only, walk-forward."""
+def build_ratings(boot, fixtures, xg=None):
+    """Fit the ratings model on finished matches only, walk-forward.
+
+    ``xg`` maps fixture id -> (xg_home, xg_away); pass it to fit the ratings on
+    expected goals instead of actual ones. Fixtures without an entry fall back
+    to goals, so a partially covered season still walks forward sensibly.
+    """
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
+    if xg is None:
+        xg = team_xg_by_fixture() if USE_XG else {}
     rat = Ratings()
     done = sorted([f for f in fixtures if f["finished"] and f["team_h_score"] is not None],
                   key=lambda f: (f["event"] or 0, f["kickoff_time"] or ""))
@@ -69,8 +165,11 @@ def build_ratings(boot, fixtures):
     for f in done:
         if prev is not None and f["event"] != prev:
             pass
-        rat.update(short[f["team_h"]], short[f["team_a"]],
-                   int(f["team_h_score"]), int(f["team_a_score"]))
+        gh, ga = float(f["team_h_score"]), float(f["team_a_score"])
+        pair = xg.get(f["id"]) if xg else None
+        if pair is not None:
+            gh, ga = pair
+        rat.update(short[f["team_h"]], short[f["team_a"]], gh, ga)
         prev = f["event"]
     return rat, short
 
@@ -185,6 +284,7 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None):
         # Blend in the player's own recent form. The ratings/rate model is
         # smooth and slow; `form` is the last five gameweeks, so a player who
         # has just lost his place (or won one) is picked up immediately.
+        # Deliberately *not* rescaled to a per-90 rate -- see FORM_BLEND.
         form = e.get("form")
         if form not in (None, "") and FORM_BLEND and tg >= FORM_MIN_GAMES:
             pts = (1.0 - FORM_BLEND) * pts + FORM_BLEND * float(form)

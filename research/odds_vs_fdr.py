@@ -125,11 +125,79 @@ def fit_market(matches, PH, PD, PA):
 
 
 # ---------------------------------------------------------------------- baseline
-class Ratings:
-    """Expanding attack/defence ratings with shrinkage and season decay."""
+DEFAULT_HALF_LIFE = None     # matches. None = expanding window (no within-season
+                             # decay). Within-season decay is implemented,
+                             # tested and *rejected as a default* -- see below.
+                             #
+                             # The motive was real: without decay a match in
+                             # August counted exactly as much in May. With
+                             # half_life=h every earlier match is down-weighted
+                             # by 0.5**((gw_now-gw)/h), so memory saturates at
+                             # ~1/(1-0.5**(1/h)) matches instead of growing all
+                             # season (16 at h=11, 12 at h=8).
+                             #
+                             # It helps the player projection slightly and hurts
+                             # team clean-sheet probability clearly. 174
+                             # gameweeks / 84,839 player-gameweeks, five seasons,
+                             # ratings k=4:
+                             #
+                             #   half_life      none    20    11     8     5
+                             #   played MAE    1.955 1.952 1.950 1.949 1.948
+                             #   rho           0.547 0.549 0.550 0.550 0.551
+                             #   top-10 mean   4.460 4.51  4.50  4.467 4.49
+                             #   captain       6.25  6.36  6.62  6.75  6.61
+                             #
+                             # at half_life 8: played MAE -0.0056, 95% CI
+                             # [-0.0090, -0.0021] (gameweek-clustered), P=0.998.
+                             #
+                             # But the metric that decides anything -- which
+                             # players the model actually tells you to own or
+                             # captain -- does not move: top-10 mean gain +0.007,
+                             # 95% CI [-0.105, +0.117], P=0.560. The captain gain
+                             # is +0.500 with CI [+0.046, +0.983], P=0.984, i.e.
+                             # it barely clears zero. So the average-error win
+                             # sits in players that are never recommended, which
+                             # is the pooled-MAE trap again.
+                             #
+                             # Against that, the same ratings fit also produces
+                             # P(clean sheet), and there decay is clearly worse
+                             # (research/xg_vs_market.py, 2,400 team-fixtures):
+                             # xG ratings' Brier goes 0.1695 -> 0.1788 against a
+                             # market at 0.1712, i.e. from 'competitive' (P=0.873)
+                             # to significantly worse (P=0.001), and the
+                             # well-calibrated 0.30-0.40 band where the market
+                             # over-predicts is lost.
+                             #
+                             # One fit serves both targets and lambda_against is
+                             # both the clean-sheet driver and the defender
+                             # multiplier, so they cannot be decayed separately
+                             # without incoherence. Net: not worth it. Use
+                             # `Ratings(half_life=8)` or backtest_hist --half-life
+                             # to reproduce; revisit only if k is re-tuned against
+                             # both targets jointly.
 
-    def __init__(self, k=4.0):
+
+class Ratings:
+    """Attack/defence ratings with shrinkage, expiring at a half-life.
+
+    ``half_life`` is in matches: before each update every accumulated count is
+    multiplied by ``0.5 ** (1 / half_life)``, so a match ``half_life`` games ago
+    carries half the weight of the last one. ``None`` disables it and gives the
+    old expanding window, in which a match in August counted the same in May.
+
+    Decay caps the effective sample at ``1 / (1 - f)`` matches -- about 16 at a
+    half-life of 11 -- which is deliberate: it stops a side's rating resting on
+    a run of form it no longer has. It also interacts with ``k``, because the
+    shrinkage in :meth:`_rates` is expressed in units of decayed games.
+
+    Season boundaries still call :meth:`decay` explicitly (halving the counts,
+    which resets the effective sample to about one match), on the view that a
+    promoted side is not the side that went down.
+    """
+
+    def __init__(self, k=4.0, half_life=DEFAULT_HALF_LIFE):
         self.k = k
+        self.half_life = half_life
         self.teams = {}          # team -> [gf, ga, games]
         self.hg = 0.0            # total home goals
         self.ag = 0.0
@@ -161,6 +229,9 @@ class Ratings:
         return max(lh, 0.05), max(la, 0.05)
 
     def update(self, home, away, gh, ga):
+        if self.half_life:
+            # expire first, so the match just played carries full weight
+            self.decay(0.5 ** (1.0 / self.half_life))
         for t, gf, ga_ in ((home, gh, ga), (away, ga, gh)):
             v = self.teams.setdefault(t, [0.0, 0.0, 0.0])
             v[0] += gf
