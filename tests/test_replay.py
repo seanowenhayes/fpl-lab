@@ -191,5 +191,28 @@ class TestReportAlignment(unittest.TestCase):
         self.assertIn("+20.00", out.getvalue())
 
 
+class TestHoldout(unittest.TestCase):
+    def test_auto_holds_out_the_latest_season_only_when_there_is_another(self):
+        BH = D.BH
+        self.assertEqual(BH.resolve_holdout("auto", ["2024-25", "2023-24"]), "2024-25")
+        self.assertIsNone(BH.resolve_holdout("auto", ["2024-25"]))
+        self.assertIsNone(BH.resolve_holdout("none", ["2023-24", "2024-25"]))
+        self.assertIsNone(BH.resolve_holdout("1999-00", ["2023-24", "2024-25"]))
+
+    def test_report_separates_holdout_from_in_sample(self):
+        model = [{"season": s, "gw": 1, "pts": pts, "subs": 0, "cap_pts": 5.0}
+                 for s, pts in (("A", 60.0), ("B", 50.0))]
+        last3 = [{"season": s, "gw": 1, "pts": 45.0, "subs": 0, "cap_pts": 5.0}
+                 for s in ("A", "B")]
+        oracle = [{"season": s, "gw": 1, "oracle": 150.0, "field": 30.0}
+                  for s in ("A", "B")]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            D.report(["A", "B"], model, last3, oracle, holdout="B")
+        text = out.getvalue()
+        self.assertIn("in-sample delta : +15.00", text)
+        self.assertIn("holdout delta   : +5.00", text)
+
+
 if __name__ == "__main__":
     unittest.main()
