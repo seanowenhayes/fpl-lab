@@ -456,10 +456,15 @@ def main():
     ap.add_argument("--holdout", default="auto",
                     help="season reported separately as untuned: a season name, "
                          "'auto' (latest complete season) or 'none'")
+    ap.add_argument("--gk-captain", choices=("yes", "no"), default=None,
+                    help="allow the armband on a goalkeeper (default: "
+                         "squad.CAPTAIN_GK)")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
     if a.prev_prior:
         F.PREV_PRIOR = True
+    if a.gk_captain is not None:
+        S.CAPTAIN_GK = a.gk_captain == "yes"
 
     if not os.path.exists(DB):
         print(f"no {DB} -- run ./weekly data", file=sys.stderr)

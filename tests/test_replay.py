@@ -34,15 +34,29 @@ class TestAutosubs(unittest.TestCase):
         """Everyone played unless a test says otherwise."""
         return {q["id"]: (pts, 90) for q in xi + bench}
 
-    def test_forward_cannot_cover_a_midfielder_with_five_defenders(self):
-        """5-2-3 is not a legal formation, so the FWD sub is skipped."""
+    def test_forward_can_cover_a_midfielder_with_five_defenders(self):
+        """5-2-3 is legal (1 GK, 3+ DEF, 2+ MID, 1+ FWD), so the first sub on
+        the bench comes on even though it is a forward. This test used to pin
+        the opposite, which was wrong."""
         xi = self.xi()
         bench = [p(40, GK), p(32, FWD), p(23, MID)]
         actual = self.minutes(xi, bench)
         actual[20] = (0, 0)                     # a midfielder did not play
         out = D.apply_autosubs(xi, bench, actual)
+        self.assertIn(32, [q["id"] for q in out])
+        self.assertNotIn(23, [q["id"] for q in out])
+
+    def test_two_midfielders_is_the_floor(self):
+        """From 5-2-3 a missing midfielder can only be replaced by a midfielder."""
+        xi = [p(1, GK), p(10, DEF), p(11, DEF), p(12, DEF), p(13, DEF),
+              p(14, DEF), p(20, MID), p(21, MID),
+              p(30, FWD), p(31, FWD), p(32, FWD)]
+        bench = [p(40, GK), p(15, DEF), p(23, MID)]
+        actual = self.minutes(xi, bench)
+        actual[20] = (0, 0)
+        out = D.apply_autosubs(xi, bench, actual)
         self.assertIn(23, [q["id"] for q in out])
-        self.assertNotIn(32, [q["id"] for q in out])
+        self.assertNotIn(15, [q["id"] for q in out])
 
     def test_first_eligible_sub_in_bench_order_wins(self):
         xi = self.xi()

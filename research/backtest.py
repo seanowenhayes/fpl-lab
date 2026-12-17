@@ -134,11 +134,15 @@ def snapshot_before(con, gw):
         hist.setdefault(eid, []).append(pts)
     form = {eid: mean(v[-5:]) for eid, v in hist.items()}
 
+    club = F.gw_club(con)
     rows = con.execute(
-        "SELECT p.element_id, e.team_id, e.element_type, "
+        # the club at the time (latest gameweek before t), not today's
+        f"SELECT p.element_id, COALESCE((SELECT {club} FROM player_gw p "
+        "  WHERE p.element_id = e.id AND p.gw < ? ORDER BY p.gw DESC LIMIT 1), "
+        "  e.team_id), e.element_type, "
         "       COALESCE(SUM(p.total_points), 0), COALESCE(SUM(p.minutes), 0) "
         "FROM player_gw p JOIN elements e ON e.id = p.element_id "
-        "WHERE p.gw < ? GROUP BY p.element_id", (gw,)).fetchall()
+        "WHERE p.gw < ? GROUP BY p.element_id", (gw, gw)).fetchall()
     return [{"id": i, "team": t, "element_type": pos, "total_points": pts,
              "minutes": mins, "status": "a", "chance_of_playing_next_round": None,
              "form": form.get(i, 0.0)}

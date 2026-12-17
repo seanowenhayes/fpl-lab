@@ -323,7 +323,7 @@ See `research/FINDINGS.md`.
 ## Tests
 
 ```bash
-./test                          # 86 tests, stdlib unittest, no network
+./test                          # 99 tests, stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```

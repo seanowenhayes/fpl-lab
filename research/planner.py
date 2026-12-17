@@ -45,6 +45,8 @@ import squad as S  # noqa: E402
 
 FT_CAP = 5
 HIT = 4.0
+# Selection bounds: these give exactly squad.SELECT_FORMATIONS (the legal
+# eight minus 5-2-3, which lost the decision replay; MID 2 would allow it).
 XI_BOUNDS = {S.GK: (1, 1), S.DEF: (3, 5), S.MID: (3, 5), S.FWD: (1, 3)}
 
 
@@ -127,6 +129,8 @@ def plan(players, proj, squad, bank, selling, ft0, horizon, decay=0.9,
                 -np.inf, 0.0 if t else cur[k])
             add([(v(Y, t, k), 1.0), (v(X, t, k), -1.0)], -np.inf, 0.0)
             add([(v(C, t, k), 1.0), (v(Y, t, k), -1.0)], -np.inf, 0.0)
+            if pos[k] == S.GK and not S.CAPTAIN_GK:
+                add([(v(C, t, k), 1.0)], 0.0, 0.0)
         add([(v(X, t, k), 1.0) for k in range(n)], 15, 15)
         add([(v(Y, t, k), 1.0) for k in range(n)], 11, 11)
         add([(v(C, t, k), 1.0) for k in range(n)], 1, 1)
@@ -246,8 +250,8 @@ def main():
         print("this week: no free transfer and no move worth a hit. Re-run next week.")
     else:
         print("this week: bank the free transfer. Re-run next week.")
-    print("Captains are picked on mean projection only (no ceiling), which can "
-          "favour a\nhigh-floor goalkeeper; check the armband with ./weekly lineup.")
+    print("Captains are picked on mean projection, outfield only "
+          "(squad.CAPTAIN_GK).")
     print("Not validated by the decision replay yet; decay and bench weight are "
           "untested guesses.")
     return 0
