@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import squad as S  # noqa: E402
-from fernandes_2for1 import get, project_horizon  # noqa: E402
+from projection import get, project_horizon  # noqa: E402
 
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
 POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}

@@ -18,7 +18,7 @@ No leakage: for a target gameweek t the model sees
     team ratings      fixtures    WHERE event < t AND finished = 1
     this week's games fixtures    WHERE event = t   (fixtures are known in advance)
 
-It reuses the live projection formula (fernandes_2for1.project_with) rather
+It reuses the live projection formula (projection.project_with) rather
 than re-implementing it, so the backtest measures the model you actually use.
 
 Baselines: last-3-gameweek mean points, and season points-per-game. Both are
@@ -42,7 +42,7 @@ ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
 sys.path.insert(0, HERE)
 
-import fernandes_2for1 as F  # noqa: E402
+import projection as F  # noqa: E402
 import squad as S  # noqa: E402
 from odds_vs_fdr import Ratings  # noqa: E402
 

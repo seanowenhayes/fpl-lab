@@ -19,8 +19,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import fernandes_2for1 as F
-from fernandes_2for1 import (get, project_horizon, load_squad, sell_price,
+import projection as F
+from projection import (get, project_horizon, load_squad, sell_price,
                              best_xi)
 
 

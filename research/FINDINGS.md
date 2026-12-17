@@ -295,7 +295,7 @@ played-only metric, or it will keep walking into that trap.
 
 The team ratings were fitted on **actual goals**. They are now fitted on **team
 xG**, summed from the individual player xG in `player_gw` (current season) or
-`player_gw_hist` (past seasons) — see `fernandes_2for1.team_xg_by_fixture`.
+`player_gw_hist` (past seasons) — see `projection.team_xg_by_fixture` (then `fernandes_2for1`).
 Fixtures with no xG fall back to goals, so a partially covered season still
 walks forward, and a double gameweek is skipped rather than given the doubled
 total, because `/event/{gw}/live/` aggregates the two matches into one row.

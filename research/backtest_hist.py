@@ -11,7 +11,7 @@ research/backtest.py replays the season in progress, which is four to ten
 gameweeks of evidence. This replays `player_gw_hist` -- five complete seasons,
 roughly 190 gameweeks -- which is the sample size needed to tell 0.1 MAE apart
 from noise. The constants it was choosing between (SHRINK_K, MIN_PRIOR,
-FORM_BLEND) are the ones `fernandes_2for1.py` says matter most, and they were
+FORM_BLEND) are the ones `projection.py` says matter most, and they were
 previously picked on four weeks.
 
 No leakage, same as backtest.py: for target gameweek t of season s the model
@@ -45,7 +45,7 @@ ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
 sys.path.insert(0, HERE)
 
-import fernandes_2for1 as F  # noqa: E402
+import projection as F  # noqa: E402
 import squad as S  # noqa: E402
 from backtest import bootstrap_diff, mae, mean, rmse, spearman  # noqa: E402
 from odds_vs_fdr import Ratings  # noqa: E402

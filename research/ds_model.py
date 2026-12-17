@@ -23,7 +23,7 @@ Model
     squad           mixed-integer program: 2/5/5/3, budget, max three per club,
                     legal XI and captain, at most N transfers
 
-It is deliberately separate from `fernandes_2for1.py`: that model is a good
+It is deliberately separate from `projection.py`: that model is a good
 baseline and its five-season backtests are the reason its constants are trusted.
 This one exists to test a different specification, not to silently replace it.
 """

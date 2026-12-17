@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-from fernandes_2for1 import get  # noqa: E402
+from projection import get  # noqa: E402
 
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
 PY = sys.executable
@@ -109,8 +109,8 @@ def render_squad(snap):
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
     gw = next(e["id"] for e in boot["events"] if e["is_next"])
-    import fernandes_2for1 as F
-    from fernandes_2for1 import project_horizon
+    import projection as F
+    from projection import project_horizon
     F._IDX = {e["id"]: e["element_type"] for e in boot["elements"]}
     proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + 4)))
     pos = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
@@ -156,7 +156,7 @@ def main():
             ["research/lineup.py"])
     if only in (None, "transfers"):
         run("TRANSFERS -- 1 premium vs 2 players",
-            ["research/fernandes_2for1.py", "--top", "6"])
+            ["research/transfers.py", "--top", "6"])
     if only in (None, "chips"):
         run("CHIP CALENDAR", ["research/chip_calendar.py"])
     if only in (None, "bench"):

@@ -159,7 +159,12 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 - `xg_vs_market.py` — the follow-up: the same test with the baseline fitted on
   expected goals (`v_team_xg`) instead of actual goals. Also scores a GBM and
   TabPFN as extra rows.
-- `fernandes_2for1.py` — enumerates every legal 1- and 2-transfer variant,
+- `projection.py` — the shipped projection model (ratings, shrunk rates,
+  form). Every other tool imports it. Formerly `fernandes_2for1.py`.
+- `ds_hist.py` — grades `ds_model.py` on the three xG seasons, paired
+  against the shipped model on identical player-gameweeks, plus a decision
+  replay of the two head to head.
+- `transfers.py` — enumerates every legal 1- and 2-transfer variant,
   projects the next N gameweeks, picks best XI and captain, and prints a
   HOLD / do-it verdict. `--top`, `--horizon`, `--gw`.
 - `barry_upgrade.py` — scans every affordable bench upgrade and computes
@@ -182,7 +187,7 @@ gameweeks; `F.USE_XG = False` reverts it, and `backtest_hist.py --sweep-xg`
 re-measures. See `research/FINDINGS.md`.
 
 The three constants that matter most are `SHRINK_K`, `MIN_PRIOR` and
-`FORM_BLEND` in `fernandes_2for1.py`. All three are now set from five seasons of
+`FORM_BLEND` in `projection.py`. All three are now set from five seasons of
 history rather than four gameweeks — `python3 research/backtest_hist.py --sweep`
 is how, and `research/FINDINGS.md` has the grid. `SHRINK_K` and `MIN_PRIOR` are
 deliberately not tuned to the grid edge: their surfaces are flat, so moving them
@@ -315,7 +320,7 @@ See `research/FINDINGS.md`.
 ## Tests
 
 ```bash
-./test                          # 76 tests, stdlib unittest, no network
+./test                          # 80 tests, stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```
