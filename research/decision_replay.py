@@ -334,7 +334,7 @@ def oracle_and_field(cases):
 
 
 # -------------------------------------------------------------------- reporting
-def report(seasons, model, last3, oracle, verbose=True):
+def report(seasons, model, last3, oracle, verbose=True, holdout=None):
     """Compare replays keyed by (season, gameweek), never by list position.
 
     The two runs can skip different weeks (a season with no legal opening squad,
@@ -383,7 +383,8 @@ def report(seasons, model, last3, oracle, verbose=True):
         fld = mean([o[(season, r["gw"])]["field"] for r in mr
                     if (season, r["gw"]) in o])
         if verbose:
-            print(f"{season:<10}{n:>5}{mp:>10.2f}{bp:>11.2f}{mp - bp:>+8.2f}"
+            tag = f"{season}*" if season == holdout else season
+            print(f"{tag:<10}{n:>5}{mp:>10.2f}{bp:>11.2f}{mp - bp:>+8.2f}"
                   f"{orc:>11.2f}{orc - mp:>8.2f}{fld:>10.2f}"
                   f"{sum(r['subs'] for r in mr) / n:>6.2f}"
                   f"{mean([r['cap_pts'] for r in mr]):>7.2f}")
@@ -415,6 +416,19 @@ def report(seasons, model, last3, oracle, verbose=True):
         print(f"transfers       : {tot['x'] / n:.2f} per gameweek")
         print(f"captain         : {tot['c'] / n:.2f} pts/GW "
               f"(an average player scores {fld / 12:.2f})")
+        if holdout and holdout in m:
+            def delta(keep):
+                rows = [(r, kb[(r["season"], r["gw"])]) for r in gm if keep(r["season"])]
+                if not rows:
+                    return float("nan"), 0
+                return (mean([a["pts"] - c["pts"] for a, c in rows]), len(rows))
+            di, ni = delta(lambda x: x != holdout)
+            dh, nh = delta(lambda x: x == holdout)
+            print(f"\n* holdout {holdout}: excluded from every sweep from now on. The "
+                  f"current constants\n  and threshold were chosen before it was held "
+                  f"out, so it is only fully\n  clean for changes made after that.")
+            print(f"  in-sample delta : {di:+.2f} pts/GW over {ni} GWs")
+            print(f"  holdout delta   : {dh:+.2f} pts/GW over {nh} GWs")
         print("\nCaveat: injury and team news are not reconstructable, so every "
               "player is\nassumed available. Absolute points are an upper bound; "
               "compare the rows.")
@@ -435,6 +449,9 @@ def main():
     ap.add_argument("--xg-weight", type=float, default=1.0,
                     help="1.0 = the shipped xG ratings (default), 0.0 = goals")
     ap.add_argument("--min-history", type=int, default=3)
+    ap.add_argument("--holdout", default="auto",
+                    help="season reported separately as untuned: a season name, "
+                         "'auto' (latest complete season) or 'none'")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
 
@@ -477,7 +494,8 @@ def main():
     last3 = replay(cases, prices, seasons, lambda c: dict(c["last3"]), min_gain)
     oracle = oracle_and_field(cases)
     order = [s for s in seasons if any(r["season"] == s for r in model)]
-    return report(order, model, last3, oracle, verbose=not a.quiet)
+    return report(order, model, last3, oracle, verbose=not a.quiet,
+                  holdout=BH.resolve_holdout(a.holdout, order))
 
 
 if __name__ == "__main__":

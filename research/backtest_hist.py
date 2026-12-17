@@ -357,6 +357,15 @@ def baseline_scores(cases):
     return out
 
 
+def resolve_holdout(arg, seasons):
+    """Season name to hold out, or None. 'auto' = latest season, if 2+ exist."""
+    if arg in (None, "", "none"):
+        return None
+    if arg == "auto":
+        return sorted(seasons)[-1] if len(seasons) >= 2 else None
+    return arg if arg in seasons else None
+
+
 # -------------------------------------------------------------------- reporting
 def report(cases, shrink_k=None, min_prior=None, form_blend=None):
     res = score(cases, shrink_k, min_prior, form_blend)
@@ -385,12 +394,16 @@ def report(cases, shrink_k=None, min_prior=None, form_blend=None):
         print(f"{name:<12}{s['rmse']:>7.2f}{s['mae']:>7.2f}"
               f"{s['rho']:>7.3f}{s['rho_played']:>13.3f}")
 
-    err = [abs(a - b_) for a, b_ in zip(res["proj"], res["act"])]
-    for name, s in base.items():
-        err_b = [abs(a - b_) for a, b_ in zip(s["pred"], s["act"])]
-        d, lo, hi, pwin = bootstrap_diff(err, err_b)
-        print(f"  vs {name:<10} MAE diff {d:+.4f}  95% CI [{lo:+.4f}, {hi:+.4f}]"
-              f"  P(model better)={pwin:.3f}")
+    # Squared error first: it is minimised by the mean, which is what a squad
+    # total adds up. Absolute error is minimised by the median, and on a target
+    # that is mostly zeros that rewards projecting everyone low.
+    for label, f in (("MSE", lambda d: d * d), ("MAE", abs)):
+        err = [f(a - b_) for a, b_ in zip(res["proj"], res["act"])]
+        for name, s in base.items():
+            err_b = [f(a - b_) for a, b_ in zip(s["pred"], s["act"])]
+            d, lo, hi, pwin = bootstrap_diff(err, err_b)
+            print(f"  vs {name:<10} {label} diff {d:+.4f}  95% CI [{lo:+.4f}, {hi:+.4f}]"
+                  f"  P(model better)={pwin:.3f}")
 
     print(f"\n{'':>4}{'n':>8}{'top10':>8}{'field':>8}{'cap':>7}{'uplift':>9}")
     print(f"{'now':>4}{res['n']:>8}{res['top10']:>8.2f}{res['field']:>8.2f}"
@@ -425,13 +438,18 @@ def sweep(cases, coarse=False):
         print(f"  swept SHRINK_K={k:<5} ({(i + 1) * len(ps)}/{total} ratings fits)",
               flush=True)
 
-    print(f"\n=== best by pooled MAE ({len(grid)} combinations) ===")
-    print(f"{'k':>6}{'min_prior':>11}{'blend':>7}{'MAE':>8}{'MAEpl':>8}{'RMSE':>7}"
+    # Tuning metric: pooled RMSE. It is minimised by the conditional mean, the
+    # quantity a squad total sums, and needs no played-only workaround. Pooled
+    # MAE is minimised by the median (near zero on this target) and is kept
+    # only as a column. Poisson deviance would also target the mean, but FPL
+    # points can be negative, so it is not defined here.
+    print(f"\n=== best by pooled RMSE ({len(grid)} combinations) ===")
+    print(f"{'k':>6}{'min_prior':>11}{'blend':>7}{'RMSE':>8}{'MAE':>8}{'MAEpl':>8}"
           f"{'rho':>7}{'top10':>8}{'cap':>7}{'uplift':>9}")
-    for r in sorted(grid, key=lambda r: r["mae"])[:12]:
-        print(f"{r['k']:>6}{r['p']:>11}{r['b']:>7}{r['mae']:>8.3f}{r['mae_played']:>8.3f}"
-              f"{r['rmse']:>7.2f}{r['rho']:>7.3f}{r['top10']:>8.2f}{r['cap']:>7.2f}"
-              f"{r['uplift']:>+9.2f}")
+    for r in sorted(grid, key=lambda r: r["rmse"])[:12]:
+        print(f"{r['k']:>6}{r['p']:>11}{r['b']:>7}{r['rmse']:>8.4f}{r['mae']:>8.3f}"
+              f"{r['mae_played']:>8.3f}{r['rho']:>7.3f}{r['top10']:>8.2f}"
+              f"{r['cap']:>7.2f}{r['uplift']:>+9.2f}")
 
     print(f"\n=== best by played-only MAE ===")
     print(f"{'k':>6}{'min_prior':>11}{'blend':>7}{'MAEpl':>8}{'MAE':>8}{'rho':>7}"
@@ -440,17 +458,18 @@ def sweep(cases, coarse=False):
         print(f"{r['k']:>6}{r['p']:>11}{r['b']:>7}{r['mae_played']:>8.3f}"
               f"{r['mae']:>8.3f}{r['rho']:>7.3f}{r['top10']:>8.2f}{r['cap']:>7.2f}")
 
-    for metric, label in (("rho", "rank correlation"),
+    for metric, label in (("rmse", "pooled RMSE"),
+                          ("rho", "rank correlation"),
                           ("top10", "top-10 mean actual"),
                           ("mae_played", "played-only MAE")):
-        best = (max if metric != "mae_played" else min)(
+        best = (min if metric in ("rmse", "mae_played") else max)(
             grid, key=lambda r: r[metric])
         print(f"\nbest by {label}: k={best['k']} min_prior={best['p']} "
               f"blend={best['b']}  -> {best[metric]:.3f}")
 
-    print("\n=== marginal effect of each constant (MAE, holding the others at "
-          "their best-MAE values) ===")
-    best = min(grid, key=lambda r: r["mae"])
+    print("\n=== marginal effect of each constant (holding the others at "
+          "their best-RMSE values) ===")
+    best = min(grid, key=lambda r: r["rmse"])
     for axis, label in (("k", "SHRINK_K"), ("p", "MIN_PRIOR"), ("b", "FORM_BLEND")):
         print(f"\n  {label} (k={best['k']}, p={best['p']}, b={best['b']} elsewhere)")
         kept = {a: best[a] for a in ("k", "p", "b")}
@@ -461,7 +480,7 @@ def sweep(cases, coarse=False):
             if sel:
                 r = sel[0]
                 mark = " <-" if v == best[axis] else ""
-                print(f"    {v:>7}   MAE {r['mae']:.3f}   MAEpl {r['mae_played']:.3f}   "
+                print(f"    {v:>7}   RMSE {r['rmse']:.4f}   MAEpl {r['mae_played']:.3f}   "
                       f"rho {r['rho']:.3f}   top10 {r['top10']:.2f}{mark}")
     return grid
 
@@ -491,6 +510,9 @@ def main():
     ap.add_argument("--sweep-xg", action="store_true",
                     help="compare ratings fitted on goals vs xG")
     ap.add_argument("--coarse", action="store_true", help="smaller sweep grid")
+    ap.add_argument("--holdout", default="auto",
+                    help="season kept out of every sweep and reported separately: "
+                         "a season name, 'auto' (latest complete season) or 'none'")
     ap.add_argument("--csv", help="write per-season scores to this file")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
@@ -525,7 +547,17 @@ def main():
         print("no seasons to replay", file=sys.stderr)
         return 1
 
+    holdout = resolve_holdout(a.holdout, seasons)
+    tune_seasons = [s for s in seasons if s != holdout]
+    if (a.sweep or a.sweep_xg or a.sweep_half_life) and holdout:
+        print(f"holdout: {holdout} is excluded from the sweep "
+              f"(--holdout none to include it)\n")
+        seasons_for_sweep = tune_seasons
+    else:
+        seasons_for_sweep = seasons
+
     if a.sweep_xg:
+        seasons = seasons_for_sweep
         print(f"comparing ratings fitted on goals vs xG over {', '.join(seasons)}\n")
         print(f"{'xg_weight':>10}{'MAE':>8}{'MAEpl':>8}{'RMSE':>8}{'rho':>7}"
               f"{'rho(pl)':>9}{'top10':>8}{'cap':>7}{'uplift':>9}")
@@ -541,16 +573,17 @@ def main():
                   f"{r['rmse']:>8.2f}{r['rho']:>7.3f}{r['rho_played']:>9.3f}"
                   f"{r['top10']:>8.2f}{r['cap']:>7.2f}{r['cap_uplift']:>+9.2f}",
                   flush=True)
-            if best is None or r["mae_played"] < best[1]["mae_played"]:
+            if best is None or r["rmse"] < best[1]["rmse"]:
                 best = (w, r)
         if best:
             w, r = best
-            print(f"\nbest by played-only MAE: xg_weight={w} "
-                  f"(MAEpl {r['mae_played']:.3f}, rho {r['rho']:.3f})")
+            print(f"\nbest by pooled RMSE: xg_weight={w} "
+                  f"(RMSE {r['rmse']:.4f}, MAEpl {r['mae_played']:.3f}, rho {r['rho']:.3f})")
         con.close()
         return 0
 
     if a.sweep_half_life:
+        seasons = seasons_for_sweep
         print(f"within-season rating decay over {', '.join(seasons)}\n")
         print(f"{'half_life':>10}{'MAE':>8}{'MAEpl':>8}{'RMSE':>8}{'rho':>7}"
               f"{'rho(pl)':>9}{'top10':>8}{'cap':>7}{'uplift':>9}")
@@ -586,9 +619,31 @@ def main():
         print("nothing to replay", file=sys.stderr)
         return 1
 
+    held = [c for c in cases if c["season"] == holdout]
+    tune = [c for c in cases if c["season"] != holdout] if holdout else cases
+
     if a.sweep:
-        sweep(cases, coarse=a.coarse)
+        grid = sweep(tune, coarse=a.coarse)
+        if held and grid:
+            best = min(grid, key=lambda r: r["rmse"])
+            print(f"\n=== holdout {holdout}: excluded from this sweep ===")
+            print(f"{'':<24}{'RMSE':>8}{'MAE':>8}{'MAEpl':>8}{'rho':>7}{'top10':>8}{'cap':>7}")
+            for label, k, p, b in (
+                    ("shipped constants", F.SHRINK_K, F.MIN_PRIOR, F.FORM_BLEND),
+                    (f"sweep best (k={best['k']},p={best['p']},b={best['b']})",
+                     best["k"], best["p"], best["b"])):
+                r = score(held, k, p, b)
+                print(f"{label:<24}{r['rmse']:>8.4f}{r['mae']:>8.3f}{r['mae_played']:>8.3f}"
+                      f"{r['rho']:>7.3f}{r['top10']:>8.2f}{r['cap']:>7.2f}")
     else:
+        if held and tune:
+            print(f"\n######## in-sample: {', '.join(sorted({c['season'] for c in tune}))}"
+                  f" (the constants were tuned here)")
+            report(tune, a.shrink_k, a.min_prior, a.form_blend)
+            print(f"\n######## holdout: {holdout} (excluded from sweeps; the shipped "
+                  f"constants predate the holdout)")
+            report(held, a.shrink_k, a.min_prior, a.form_blend)
+            print("\n######## all seasons")
         res = report(cases, a.shrink_k, a.min_prior, a.form_blend)
         if a.csv:
             with open(a.csv, "w", newline="") as fh:
