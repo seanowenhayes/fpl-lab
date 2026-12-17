@@ -664,3 +664,73 @@ Season in progress, GW4–15: MAE 1.84 → 1.87, captain 5.83 → 6.83 pts/GW (8
 87th percentile). That is twelve gameweeks, so read it as noise-level. ds_model
 still needs the five-season and decision-replay treatment before it can be
 compared fairly with the shipped model.
+
+---
+
+# ds_model against the shipped model, five-season harness (2026-12-17)
+
+`research/ds_hist.py` replays ds_model's own `replay_gw`, unchanged, on the
+three xG seasons. It builds an in-memory database per season, with each
+player's club and position as of each deadline. Both models are scored on the
+identical 51,687 player-gameweeks, so every comparison is paired.
+
+| model | RMSE | MAE | played MAE | rho | top-10 | captain |
+|---|---|---|---|---|---|---|
+| **shipped** | **2.438** | **1.497** | 1.922 | **0.551** | **4.57** | **6.46** |
+| ds_model | 2.477 | 1.657 | **1.907** | 0.483 | 4.50 | 6.29 |
+
+ds_model − shipped: MSE +0.188, CI [+0.153, +0.223], P(ds better)=0.000. Top-10
+−0.07 (P=0.28), captain −0.17 (P=0.34). It is level or worse everywhere except
+played-only MAE, the one metric this project has learned not to tune on. It is
+also *less* calibrated at the top end, where picks come from: −1.32 in the 5–6
+bin and −2.84 in 6–8, against −0.83 and −1.66 for the shipped model. The
+season-in-progress backtest had suggested the opposite. That was twelve
+gameweeks.
+
+Decision replay, same machinery and same +1.5 threshold, ds_model against the
+shipped model:
+
+| season | ds_model | shipped | delta |
+|---|---|---|---|
+| 2023-24 | 49.06 | 54.94 | −5.89 |
+| 2024-25 | 51.97 | 54.14 | −2.17 |
+| 2025-26 (holdout) | 54.31 | 56.03 | −1.71 |
+| all | 51.78 | 55.04 | **−3.26 pts/GW** |
+
+**Verdict: the shipped model stays.** ds_model's structure (scoring split into
+components, a last-season prior, a Monte Carlo ceiling) is sound. Its roughly
+fifteen hand-set constants were never fitted, and on this evidence that matters
+more than the structure. The useful thing to take from it is the Monte Carlo:
+P(haul) as a captaincy tiebreak on top of the shipped mean. That should be
+tested in the decision replay before it is adopted.
+
+## Also measured: the last-season prior at heavier shrinkage
+
+Decision replay, pts/GW (all 105 GWs / 2025-26 holdout):
+
+| SHRINK_K | prior | all | holdout |
+|---|---|---|---|
+| **3 (shipped)** | off | **55.04** | **56.03** |
+| 3 | on | 54.37 | 54.34 |
+| 15 | off | 53.45 | 53.34 |
+| 15 | on | 54.70 | 54.63 |
+
+The prior helps at k=15 (+1.25), but k=15 itself costs 1.6, so the shipped
+setting wins. Pooled RMSE prefers heavy shrinkage (k=30) and the decisions
+prefer light shrinkage. That is the fourth time a forecast-metric improvement
+has failed the decision test in this project.
+
+## Open issues noticed, not fixed
+
+* **Mid-season transfers and team xG.** `team_xg_by_fixture` and ds_model's
+  `fit_team_ratings` credit a player's xG to his club *at the deadline*
+  (`elements.team_id`), because `/event/{gw}/live/` carries no club. After the
+  January window, a mover's earlier xG goes with him. The fix is to store the
+  fixture id per player-gameweek in `build_db.py` (the live payload's `explain`
+  block has it).
+* **5-2-3.** `squad.FORMATIONS` lists seven formations. FPL's stated rule (1
+  GK, at least 3 DEF, at least 1 FWD) would also allow 5-2-3. Check the
+  official rules before adding it.
+* **Goalkeeper captains.** The mean-only armband can land on a high-floor
+  goalkeeper (Tzolakis, projected 5.1–5.9 for GW16–20). That is the ceiling
+  problem again.
