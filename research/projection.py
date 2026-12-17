@@ -18,6 +18,7 @@ import os
 import sqlite3
 import sys
 import urllib.request
+from dataclasses import astuple, dataclass, replace  # noqa: F401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -88,6 +89,34 @@ USE_XG = True             # fit team ratings on expected goals when available
                           # gameweeks, 30,529 player-gameweeks: played-only MAE
                           # 1.927 -> 1.922, top-10 mean actual 4.41 -> 4.57
                           # (P=0.999), captain 6.07 -> 6.46. See FINDINGS.md.
+
+
+@dataclass(frozen=True)
+class Params:
+    """Every setting that changes :func:`project_with`'s output.
+
+    Pass one explicitly instead of rebinding the module constants: anything
+    that caches projections can then key on ``astuple(params)`` and cannot go
+    stale when a setting is added. ``current_params()`` reads the module
+    constants above, which remain the documented defaults and the hook the
+    CLIs override.
+    """
+    shrink_k: float
+    min_shrink: float
+    min_prior: float
+    form_blend: float
+    form_min_games: int
+    cs_elasticity: float
+    att_elasticity: float
+    prev_prior: bool
+    prev_prior_k: float
+
+
+def current_params(**overrides):
+    """A :class:`Params` from the module constants, with ``overrides`` applied."""
+    p = Params(SHRINK_K, MIN_SHRINK, MIN_PRIOR, FORM_BLEND, FORM_MIN_GAMES,
+               CS_ELASTICITY, ATT_ELASTICITY, PREV_PRIOR, PREV_PRIOR_K)
+    return replace(p, **overrides) if overrides else p
 
 
 # ------------------------------------------------------------------ team xg
@@ -172,15 +201,16 @@ def prev_season_totals(con=None):
             con.close()
 
 
-def shrink_target(pm, prior):
+def shrink_target(pm, prior, params=None):
     """The rate a player is shrunk toward: his own last season, itself shrunk to
     the positional mean ``pm``; or ``pm`` when there is no usable prior."""
-    if not PREV_PRIOR or prior is None:
+    q = params or current_params()
+    if not q.prev_prior or prior is None:
         return pm
     pts, mins = prior
     if not mins or mins <= 0:
         return pm
-    return (pts + PREV_PRIOR_K * pm) / (mins / 90.0 + PREV_PRIOR_K)
+    return (pts + q.prev_prior_k * pm) / (mins / 90.0 + q.prev_prior_k)
 
 
 def get(path):
@@ -250,7 +280,7 @@ def project(boot, fixtures, gw):
 
 
 def project_with(rat, short, elements, fixtures, gw, team_games=None,
-                 prior_totals=None):
+                 prior_totals=None, params=None):
     """Project one gameweek given ratings, team names and a player snapshot.
 
     Split out from :func:`project` so the backtest can feed it a *leak-free*
@@ -258,8 +288,9 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
     touching the live bootstrap payload. ``team_games`` defaults to counting
     finished fixtures in ``fixtures``; pass it explicitly when replaying.
     ``prior_totals`` ({id: (points, minutes)} last season) is used only when
-    ``PREV_PRIOR`` is on.
+    ``prev_prior`` is on. ``params`` defaults to :func:`current_params`.
     """
+    q = params or current_params()
     by_team = gw_fixtures(fixtures, gw)
 
     # one row per team-fixture: a double gameweek contributes two.
@@ -290,8 +321,8 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
     # team so a double gameweek naturally doubles the base.
     mult = {}
     for tid, lam_for, _lam_against, p_cs in per_fixture:
-        att = 1 + ATT_ELASTICITY * (lam_for - mean_lam) / max(mean_lam, 0.5)
-        dfn = 1 + CS_ELASTICITY * (p_cs - mean_cs) / max(mean_cs, 0.05)
+        att = 1 + q.att_elasticity * (lam_for - mean_lam) / max(mean_lam, 0.5)
+        dfn = 1 + q.cs_elasticity * (p_cs - mean_cs) / max(mean_cs, 0.05)
         att, dfn = max(0.70, min(1.40, att)), max(0.70, min(1.40, dfn))
         a, d = mult.get(tid, (0.0, 0.0))
         mult[tid] = (a + att, d + dfn)
@@ -319,12 +350,12 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
             continue
         tg = max(team_games.get(tid, 1), 1)
         # expected minutes: observed mean, shrunk toward a squad-average prior
-        exp_min = min((e["minutes"] + MIN_SHRINK * MIN_PRIOR) / (tg + MIN_SHRINK), 90.0)
+        exp_min = min((e["minutes"] + q.min_shrink * q.min_prior) / (tg + q.min_shrink), 90.0)
         # shrunk rate; empirical-Bayes: k pseudo-games at the positional mean
         pm = pos_mean.get(e["element_type"], 5.0)
-        target = shrink_target(pm, (prior_totals or {}).get(e["id"]))
+        target = shrink_target(pm, (prior_totals or {}).get(e["id"]), q)
         n90 = max(e["minutes"] / 90.0, 0.1)
-        rate = (e["total_points"] + SHRINK_K * target) / (n90 + SHRINK_K)
+        rate = (e["total_points"] + q.shrink_k * target) / (n90 + q.shrink_k)
         base = rate * exp_min / 90.0
         att_mult, def_mult = mult.get(tid, (1.0, 1.0))
         m = def_mult if e["element_type"] in (GK, DEF) else att_mult
@@ -334,8 +365,8 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
         # has just lost his place (or won one) is picked up immediately.
         # Deliberately *not* rescaled to a per-90 rate -- see FORM_BLEND.
         form = e.get("form")
-        if form not in (None, "") and FORM_BLEND and tg >= FORM_MIN_GAMES:
-            pts = (1.0 - FORM_BLEND) * pts + FORM_BLEND * float(form)
+        if form not in (None, "") and q.form_blend and tg >= q.form_min_games:
+            pts = (1.0 - q.form_blend) * pts + q.form_blend * float(form)
         proj[e["id"]] = max(0.0, pts * availability(e))
     return proj, by_team, short, mean_cs, mean_lam, css, lams
 

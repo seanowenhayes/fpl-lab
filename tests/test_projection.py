@@ -307,6 +307,32 @@ class TestHistoryNoLeakage(unittest.TestCase):
         # the whole of 2024-25 (a finished season, GW4 included), none of 2025-26
         self.assertEqual(second["prior"][1001], (2 * 3 + 999, 360))
 
+    def test_any_params_field_reaches_the_projection_cache_key(self):
+        # ATT_ELASTICITY was never in the hand-written key; with the key derived
+        # from F.Params it cannot be left out
+        case, = self.cases(["2025-26"])
+        keep = F.ATT_ELASTICITY
+        try:
+            F.ATT_ELASTICITY = 0.0
+            flat = dict(BH.raw_projections(case, F.SHRINK_K, F.MIN_PRIOR))
+            F.ATT_ELASTICITY = 1.0
+            steep = dict(BH.raw_projections(case, F.SHRINK_K, F.MIN_PRIOR))
+        finally:
+            F.ATT_ELASTICITY = keep
+        self.assertNotEqual(flat, steep)
+
+    def test_explicit_params_match_the_module_defaults(self):
+        case, = self.cases(["2025-26"])
+        args = (case["rat"], case["short"], case["elements"], case["fixtures"],
+                case["gw"])
+        implicit, *_ = F.project_with(*args, team_games=case["team_games"])
+        explicit, *_ = F.project_with(*args, team_games=case["team_games"],
+                                      params=F.current_params())
+        self.assertEqual(implicit, explicit)
+        changed, *_ = F.project_with(*args, team_games=case["team_games"],
+                                     params=F.current_params(min_prior=80.0))
+        self.assertNotEqual(implicit, changed)
+
     def test_prev_prior_flag_reaches_the_projection_cache_key(self):
         case, = self.cases(["2025-26"])
         keep = F.PREV_PRIOR

@@ -252,22 +252,20 @@ def raw_projections(case, shrink_k, min_prior):
     """project_with at (k, min_prior) with form blending disabled.
 
     Cached: the sweep visits the same constant pair once and reuses it for every
-    FORM_BLEND in the grid.
+    FORM_BLEND in the grid. The key is the case plus the *whole* parameter set,
+    derived from F.Params rather than listed by hand -- a hand-written key is
+    how four silent cache bugs happened here.
     """
-    # every setting that changes project_with's output belongs in the key
-    key = (case["key"], shrink_k, min_prior, F.PREV_PRIOR, F.PREV_PRIOR_K)
+    params = F.current_params(shrink_k=shrink_k, min_prior=min_prior,
+                              form_blend=0.0)
+    key = (case["key"],) + F.astuple(params)
     hit = _RAW_CACHE.get(key)
     if hit is not None:
         return hit
-    keep_k, keep_p, keep_b = F.SHRINK_K, F.MIN_PRIOR, F.FORM_BLEND
-    F.SHRINK_K, F.MIN_PRIOR, F.FORM_BLEND = shrink_k, min_prior, 0.0
-    try:
-        proj, *_ = F.project_with(case["rat"], case["short"], case["elements"],
-                                  case["fixtures"], case["gw"],
-                                  team_games=case["team_games"],
-                                  prior_totals=case.get("prior"))
-    finally:
-        F.SHRINK_K, F.MIN_PRIOR, F.FORM_BLEND = keep_k, keep_p, keep_b
+    proj, *_ = F.project_with(case["rat"], case["short"], case["elements"],
+                              case["fixtures"], case["gw"],
+                              team_games=case["team_games"],
+                              prior_totals=case.get("prior"), params=params)
     _RAW_CACHE[key] = proj
     return proj
 
