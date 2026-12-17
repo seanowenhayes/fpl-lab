@@ -56,8 +56,16 @@ def normalise(raw: dict) -> dict:
         })
     chips = {}
     for c in raw.get("chips", []):
-        chips[c["name"]] = ("available" if c.get("status_for_entry") == "available"
-                            else f"played@{','.join(map(str, c.get('played_by_entry') or []))}")
+        status = c.get("status_for_entry")
+        played = c.get("played_by_entry") or []
+        if status == "available":
+            chips[c["name"]] = "available"
+        elif played:
+            chips[c["name"]] = f"played@{','.join(map(str, played))}"
+        else:
+            # Not played, just blocked (e.g. another chip is active this GW).
+            # week.py treats only the exact string "available" as usable.
+            chips[c["name"]] = f"blocked ({status})"
     t = raw.get("transfers", {})
     return {
         "_source": "browser fetch of /api/my-team/",

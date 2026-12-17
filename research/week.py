@@ -13,7 +13,7 @@ Refresh the account state first:
 
 Options:
     --no-refresh-prompt   skip the reminder when the snapshot is stale
-    --only team|transfers|chips|bench|wildcard
+    --only team|lineup|transfers|chips|bench|wildcard
 """
 from __future__ import annotations
 
@@ -73,7 +73,9 @@ def header():
     age = time.time() - os.path.getmtime(SNAPSHOT)
     t = snap["transfers"]
     chips = snap.get("chips", {})
-    live = [k for k, v in chips.items() if "available" in str(v)]
+    live = [k if v == "available" else f"{k} (blocked this GW)"
+            for k, v in chips.items()
+            if v == "available" or str(v).startswith("blocked")]
     print(f"state  : snapshot {age / 3600:.1f}h old | picks updated "
           f"{(snap.get('picks_last_updated') or '?')[:16]}")
     ft_left = max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0)
@@ -139,8 +141,8 @@ def run(title, args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", choices=("team", "transfers", "chips", "bench",
-                                       "wildcard"))
+    ap.add_argument("--only", choices=("team", "lineup", "transfers", "chips",
+                                       "bench", "wildcard"))
     ap.add_argument("--no-refresh-prompt", action="store_true")
     a = ap.parse_args()
 
@@ -149,6 +151,9 @@ def main():
 
     if only in (None, "team"):
         render_squad(snap)
+    if only in (None, "lineup"):
+        run("LINEUP -- apply the model's XI, armband and bench",
+            ["research/lineup.py"])
     if only in (None, "transfers"):
         run("TRANSFERS -- 1 premium vs 2 players",
             ["research/fernandes_2for1.py", "--top", "6"])
