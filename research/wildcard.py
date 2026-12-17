@@ -29,8 +29,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import squad as S  # noqa: E402
-import fernandes_2for1 as F  # noqa: E402
-from fernandes_2for1 import get, load_squad, project_horizon, sell_price  # noqa: E402
+import projection as F  # noqa: E402
+from projection import get, load_squad, project_horizon, sell_price  # noqa: E402
 
 
 def build_pool(boot, proj, pos_of=None):

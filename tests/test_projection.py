@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
 
 import backtest as B  # noqa: E402
 import backtest_hist as BH  # noqa: E402
-import fernandes_2for1 as F  # noqa: E402
+import projection as F  # noqa: E402
 import odds_vs_fdr as O  # noqa: E402
 
 

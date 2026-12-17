@@ -384,7 +384,7 @@ def build(verbose=True):
                 mrows += 1
 
     # ---- fixture + player projections (the same model the optimiser uses)
-    from fernandes_2for1 import project as _project
+    from projection import project as _project
     upcoming = [e["id"] for e in boot["events"] if not e["finished"]]
     n_proj = 0
     for gw in upcoming[:8]:

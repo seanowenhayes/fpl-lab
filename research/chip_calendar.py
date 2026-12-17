@@ -26,9 +26,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import fernandes_2for1 as F
+import projection as F
 import squad as S
-from fernandes_2for1 import (GK, DEF, MID, FWD, get, project, load_squad,
+from projection import (GK, DEF, MID, FWD, get, project, load_squad,
                              best_xi_detail)
 
 

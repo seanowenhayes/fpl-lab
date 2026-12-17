@@ -60,7 +60,7 @@ DB = os.path.join(ROOT, "fpl.db")
 sys.path.insert(0, HERE)
 
 import backtest_hist as BH  # noqa: E402
-import fernandes_2for1 as F  # noqa: E402
+import projection as F  # noqa: E402
 import squad as S  # noqa: E402
 from backtest import mean  # noqa: E402
 
@@ -449,6 +449,8 @@ def main():
     ap.add_argument("--xg-weight", type=float, default=1.0,
                     help="1.0 = the shipped xG ratings (default), 0.0 = goals")
     ap.add_argument("--min-history", type=int, default=3)
+    ap.add_argument("--shrink-k", type=float, default=None,
+                    help="override SHRINK_K for the model run")
     ap.add_argument("--prev-prior", action="store_true",
                     help="shrink toward each player's previous-season pts/90")
     ap.add_argument("--holdout", default="auto",
@@ -494,7 +496,8 @@ def main():
               flush=True)
 
     model = replay(cases, prices, seasons,
-                   lambda c: BH.project(c, form_blend=F.FORM_BLEND), min_gain)
+                   lambda c: BH.project(c, shrink_k=a.shrink_k,
+                                        form_blend=F.FORM_BLEND), min_gain)
     last3 = replay(cases, prices, seasons, lambda c: dict(c["last3"]), min_gain)
     oracle = oracle_and_field(cases)
     order = [s for s in seasons if any(r["season"] == s for r in model)]
