@@ -614,7 +614,7 @@ xG ratings, shipped constants:
 
 | | in-sample (2023/24–2024/25) | holdout 2025-26 |
 |---|---|---|
-| RMSE / MAE | 2.40 / 1.45 | 2.52 / 1.60 |
+| RMSE / played-only MAE | 2.398 / 1.889 | 2.520 / 1.988 |
 | top-10 mean actual | 4.71 | 4.29 |
 | captain uplift | +5.29 | +3.71 |
 | replay delta vs last-3 | +2.51 pts/GW | **+5.80 pts/GW** |
