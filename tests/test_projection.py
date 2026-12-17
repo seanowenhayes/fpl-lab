@@ -120,6 +120,44 @@ class TestProjection(unittest.TestCase):
             out, (1 - F.FORM_BLEND) * base + F.FORM_BLEND * form, places=9)
 
 
+class TestPrevSeasonPrior(unittest.TestCase):
+    """Shrinking toward last season instead of the positional mean."""
+
+    proj = TestProjection.proj
+
+    def setUp(self):
+        TestProjection.setUp(self)
+        self.keep = F.PREV_PRIOR
+        # 10 and 11 are identical this season (9 pts/90, the positional mean);
+        # 10 scored 18/90 last season
+        self.prior = {10: (600, 3000)}
+
+    def tearDown(self):
+        F.PREV_PRIOR = self.keep
+
+    def test_off_by_default_and_a_no_op_when_off(self):
+        F.PREV_PRIOR = False
+        self.assertEqual(self.proj(prior_totals=self.prior), self.proj())
+
+    def test_a_strong_last_season_lifts_only_that_player(self):
+        F.PREV_PRIOR = True
+        out = self.proj(prior_totals=self.prior)
+        self.assertGreater(out[10], out[11])
+        F.PREV_PRIOR = False
+        self.assertAlmostEqual(out[11], self.proj()[11], places=9)
+
+    def test_target_is_last_season_shrunk_to_the_positional_mean(self):
+        F.PREV_PRIOR = True
+        pm = 4.0
+        self.assertEqual(F.shrink_target(pm, None), pm)
+        self.assertEqual(F.shrink_target(pm, (10, 0)), pm)
+        # 3000 minutes = 33.3 90s: mostly his own 9/90, a little of the 4.0
+        t = F.shrink_target(pm, (300, 3000))
+        self.assertTrue(pm < t < 9.0)
+        self.assertAlmostEqual(t, (300 + F.PREV_PRIOR_K * pm)
+                               / (3000 / 90 + F.PREV_PRIOR_K))
+
+
 class TestNoLeakage(unittest.TestCase):
     """The backtest must never see the gameweek it is predicting."""
 
@@ -261,6 +299,25 @@ class TestHistoryNoLeakage(unittest.TestCase):
         self.assertEqual(sum(e["total_points"] for e in cases[0]["elements"]),
                          60 * 6)
         self.assertEqual(len(cases), 1)
+
+    def test_prior_is_the_previous_season_only(self):
+        first, = self.cases(["2024-25"])
+        self.assertEqual(first["prior"], {})
+        second, = self.cases(["2025-26"])
+        # the whole of 2024-25 (a finished season, GW4 included), none of 2025-26
+        self.assertEqual(second["prior"][1001], (2 * 3 + 999, 360))
+
+    def test_prev_prior_flag_reaches_the_projection_cache_key(self):
+        case, = self.cases(["2025-26"])
+        keep = F.PREV_PRIOR
+        try:
+            F.PREV_PRIOR = False
+            off = dict(BH.raw_projections(case, F.SHRINK_K, F.MIN_PRIOR))
+            F.PREV_PRIOR = True
+            on = dict(BH.raw_projections(case, F.SHRINK_K, F.MIN_PRIOR))
+        finally:
+            F.PREV_PRIOR = keep
+        self.assertNotEqual(off, on)
 
     def test_team_comes_from_the_latest_prior_gameweek(self):
         case = self.cases(["2024-25"])[0]

@@ -147,8 +147,16 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
                 half_life=None, ratings_k=None):
     """One dict per replayable gameweek holding everything project_with needs."""
     cases = []
+    all_seasons = [r[0] for r in con.execute(
+        "SELECT DISTINCT season FROM player_gw_hist ORDER BY season")]
     for season in seasons:
         short, fixtures, rows, xg = load_season(con, season)
+        # last completed season's totals by element_code, for F.PREV_PRIOR
+        earlier = [x for x in all_seasons if x < season]
+        prior = {code: (pts, mins) for code, pts, mins in con.execute(
+            "SELECT element_code, SUM(total_points), SUM(minutes) "
+            "FROM player_gw_hist WHERE season = ? GROUP BY element_code",
+            (earlier[-1],))} if earlier else {}
         if xg_weight > 0 and not xg:
             if verbose:
                 print(f"  {season}: no xG available, skipped", flush=True)
@@ -221,6 +229,7 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
                 "elements": elements,
                 "fixtures": fixtures,
                 "team_games": games,
+                "prior": prior,
                 "actual": act,
                 "last3": {e["id"]: last3_src.get(e["id"], pos_last3.get(e["element_type"], 0.0))
                           for e in elements},
@@ -245,7 +254,8 @@ def raw_projections(case, shrink_k, min_prior):
     Cached: the sweep visits the same constant pair once and reuses it for every
     FORM_BLEND in the grid.
     """
-    key = (case["key"], shrink_k, min_prior)
+    # every setting that changes project_with's output belongs in the key
+    key = (case["key"], shrink_k, min_prior, F.PREV_PRIOR, F.PREV_PRIOR_K)
     hit = _RAW_CACHE.get(key)
     if hit is not None:
         return hit
@@ -254,7 +264,8 @@ def raw_projections(case, shrink_k, min_prior):
     try:
         proj, *_ = F.project_with(case["rat"], case["short"], case["elements"],
                                   case["fixtures"], case["gw"],
-                                  team_games=case["team_games"])
+                                  team_games=case["team_games"],
+                                  prior_totals=case.get("prior"))
     finally:
         F.SHRINK_K, F.MIN_PRIOR, F.FORM_BLEND = keep_k, keep_p, keep_b
     _RAW_CACHE[key] = proj
@@ -355,6 +366,35 @@ def baseline_scores(cases):
                      "rho_played": spearman(pp, ap) if pp else float("nan"),
                      "pred": pa, "act": ac}
     return out
+
+
+def sweep_prev_prior(tune, held, holdout, min_prior=None, form_blend=None):
+    """Positional-mean prior vs last-season prior, across SHRINK_K.
+
+    A personal prior is more informative than a positional one, so it can
+    justify heavier shrinkage: compare at several k, not only the shipped one.
+    """
+    keep = F.PREV_PRIOR
+    rows = []
+    try:
+        for on in (False, True):
+            F.PREV_PRIOR = on
+            for k in (3.0, 8.0, 15.0, 30.0):
+                for label, cases in (("tune", tune), ("holdout", held)):
+                    if not cases:
+                        continue
+                    r = score(cases, k, min_prior, form_blend)
+                    rows.append((on, k, label, r))
+    finally:
+        F.PREV_PRIOR = keep
+    print(f"{'prior':<10}{'k':>5}{'set':>9}{'RMSE':>8}{'MAEpl':>8}{'rho':>7}"
+          f"{'top10':>8}{'cap':>7}")
+    for on, k, label, r in rows:
+        print(f"{'last-szn' if on else 'position':<10}{k:>5.0f}{label:>9}"
+              f"{r['rmse']:>8.4f}{r['mae_played']:>8.3f}{r['rho']:>7.3f}"
+              f"{r['top10']:>8.2f}{r['cap']:>7.2f}")
+    if holdout:
+        print(f"\nholdout = {holdout}")
 
 
 def resolve_holdout(arg, seasons):
@@ -510,12 +550,19 @@ def main():
     ap.add_argument("--sweep-xg", action="store_true",
                     help="compare ratings fitted on goals vs xG")
     ap.add_argument("--coarse", action="store_true", help="smaller sweep grid")
+    ap.add_argument("--prev-prior", action="store_true",
+                    help="shrink toward each player's previous-season pts/90")
+    ap.add_argument("--sweep-prev-prior", action="store_true",
+                    help="compare the positional-mean prior with last season's, "
+                         "across SHRINK_K")
     ap.add_argument("--holdout", default="auto",
                     help="season kept out of every sweep and reported separately: "
                          "a season name, 'auto' (latest complete season) or 'none'")
     ap.add_argument("--csv", help="write per-season scores to this file")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
+    if a.prev_prior:
+        F.PREV_PRIOR = True
 
     if not os.path.exists(DB):
         print(f"no {DB}", file=sys.stderr)
@@ -621,6 +668,10 @@ def main():
 
     held = [c for c in cases if c["season"] == holdout]
     tune = [c for c in cases if c["season"] != holdout] if holdout else cases
+
+    if a.sweep_prev_prior:
+        sweep_prev_prior(tune, held, holdout, a.min_prior, a.form_blend)
+        return 0
 
     if a.sweep:
         grid = sweep(tune, coarse=a.coarse)

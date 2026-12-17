@@ -449,11 +449,15 @@ def main():
     ap.add_argument("--xg-weight", type=float, default=1.0,
                     help="1.0 = the shipped xG ratings (default), 0.0 = goals")
     ap.add_argument("--min-history", type=int, default=3)
+    ap.add_argument("--prev-prior", action="store_true",
+                    help="shrink toward each player's previous-season pts/90")
     ap.add_argument("--holdout", default="auto",
                     help="season reported separately as untuned: a season name, "
                          "'auto' (latest complete season) or 'none'")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
+    if a.prev_prior:
+        F.PREV_PRIOR = True
 
     if not os.path.exists(DB):
         print(f"no {DB} -- run ./weekly data", file=sys.stderr)

@@ -574,3 +574,93 @@ Re-run after every rules or data change:
 One trap found the hard way: **use the played-only metric when choosing
 constants.** Pooled MAE on a zero-inflated target drives every parameter toward
 under-projecting everyone.
+
+---
+
+# Review follow-up (2026-12-17): the metric, a holdout, and a last-season prior
+
+## The tuning metric was targeting the median
+
+Pooled MAE is minimised by the **median** of the outcome. Most player-gameweeks
+score 0, so the median is near 0 and MAE rewards projecting everyone low. That
+is the real cause of the "pooled-MAE trap" above; played-only MAE was a
+workaround. Squad value is a sum of expected points, so the target is the
+**mean**, and the loss that targets the mean is squared error. Poisson deviance
+would too, but FPL points can be negative, so it is not defined here.
+`backtest_hist.py --sweep` now ranks by pooled RMSE, and the report adds an MSE
+bootstrap next to the MAE one.
+
+Coarse sweep, goals ratings, 2021/22–2024/25 (2025-26 held out):
+
+* **`MIN_PRIOR = 24` is an interior RMSE optimum** (2.4112 at 4, 2.4033 at 24,
+  2.4039 at 38). Under RMSE the trap is gone without any played-only filter. In
+  the same grid pooled MAE still prefers 12, which is the median effect.
+* RMSE would push `SHRINK_K` to the grid edge (30) and `FORM_BLEND` to 0.4 (the
+  edge of the coarse grid). On the holdout that setting improves RMSE
+  (2.526 → 2.511) and rank correlation (0.534 → 0.546), but **worsens** top-10
+  actual (4.22 → 4.17) and captain points (5.57 → 5.26).
+* **Verdict: constants unchanged.** This is the same pattern as decay and the
+  per-90 blend: better forecasts, not better picks.
+
+## A holdout season
+
+`--holdout` (default: the latest complete season, 2025-26) is excluded from every
+sweep and reported separately in `backtest_hist.py` and `decision_replay.py`.
+Caveat: the shipped constants and the +1.5 threshold were chosen before the
+holdout existed, using every season, so it is only fully clean for changes from
+here on.
+
+xG ratings, shipped constants:
+
+| | in-sample (2023/24–2024/25) | holdout 2025-26 |
+|---|---|---|
+| RMSE / MAE | 2.40 / 1.45 | 2.52 / 1.60 |
+| top-10 mean actual | 4.71 | 4.29 |
+| captain uplift | +5.29 | +3.71 |
+| replay delta vs last-3 | +2.51 pts/GW | **+5.80 pts/GW** |
+
+The model beats last-3 and PPG on the holdout on both MSE and MAE (P=1.000). The
+headline replay edge holds up out of sample: 2025-26 is in fact its best season.
+
+## A last-season prior: implemented, tested, not enabled
+
+`F.PREV_PRIOR` shrinks each player toward his own previous-season pts/90 (itself
+shrunk to the positional mean by `PREV_PRIOR_K = 5` pseudo-90s), not toward the
+positional mean. `--sweep-prev-prior` and `--prev-prior` reproduce the numbers.
+
+xG seasons, `FORM_BLEND = 0.3`, `MIN_PRIOR = 24`:
+
+prior | k | tune RMSE | tune top-10 | holdout RMSE | holdout top-10 | holdout cap
+---|---|---|---|---|---|---
+position | 3 | 2.3979 | 4.71 | 2.5202 | 4.29 | 5.57
+last season | 3 | 2.3970 | 4.73 | 2.5211 | 4.23 | 5.57
+position | 15 | 2.3921 | 4.70 | 2.5113 | 4.22 | 5.63
+last season | 15 | 2.3895 | 4.81 | 2.5135 | 4.32 | 5.77
+position | 30 | 2.3920 | 4.71 | 2.5092 | 4.26 | 4.97
+last season | 30 | 2.3883 | 4.84 | 2.5122 | 4.41 | 5.31
+
+At the shipped `k = 3` it makes no difference to the forecasts, and the decision
+replay is clearly worse: 55.04 → 54.37 pts/GW overall, and the holdout delta
+falls from +5.80 to +4.11. **Off.**
+
+Two reasons this is not the last word. First, the prior is most informative with
+heavier shrinkage: at k=15–30 it lifts top-10 on both the tune seasons and the
+holdout. So the next experiment is a replay at k=15 with the prior on, not k=3.
+Second, the case it should help most (GW1–3, new signings) is not replayed:
+`--min-history 3` skips those gameweeks, and players with 0 minutes this season
+still project to 0.
+
+## ds_model fixes
+
+The Monte Carlo now draws coherent matches. The player starts only if he plays,
+on-pitch minutes are 90, 25 or 0, and the clean sheet comes from the single
+goals-conceded draw. Before this, a defender could keep a clean sheet and
+concede two in the same draw, and rotation players' ceilings were discounted for
+P(play) twice. Defensive contributions are now per appearance, so `pany` is not
+a second discount. The penalty bonus is off because xG already includes
+penalties. Seasons are derived, not hardcoded.
+
+Season in progress, GW4–15: MAE 1.84 → 1.87, captain 5.83 → 6.83 pts/GW (81st →
+87th percentile). That is twelve gameweeks, so read it as noise-level. ds_model
+still needs the five-season and decision-replay treatment before it can be
+compared fairly with the shipped model.
