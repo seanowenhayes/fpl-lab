@@ -238,8 +238,17 @@ to compare against the row above:
 python3 research/backtest_hist.py            # five seasons, current constants
 python3 research/backtest_hist.py --sweep    # re-derive SHRINK_K/MIN_PRIOR/form
 python3 research/backtest_hist.py --sweep-xg # ratings on goals vs xG
+python3 research/backtest_hist.py --sweep-prev-prior  # last-season prior vs positional
 python3 research/backtest_hist.py --season 2023-24
+python3 research/backtest_hist.py --holdout none      # no holdout split
 ```
+
+**Holdout.** The latest complete season (2025-26) is held out by default: every
+sweep tunes on the earlier seasons only, then scores its winner on the holdout
+once, and the plain report prints in-sample and holdout separately.
+`decision_replay.py` marks it with `*` and prints its delta on its own line.
+The constants that shipped before this existed were chosen on every season, so
+the holdout is only fully clean for changes made from here on.
 
 The backtest is also what found two bugs: expected minutes were shrunk toward
 72 (a starter's number), which over-projected every rotation player and made
@@ -260,9 +269,13 @@ correlation from 0.547 to 0.504; the weight itself is 0.3, down from 0.5
 alone: the surface is flat over a 60× range in `SHRINK_K`, and `MIN_PRIOR = 24`
 is the played-only optimum.
 
-One trap, worth knowing before you touch the sweep: **use the played-only
-metric.** Pooled MAE on this target is zero-inflated, so it rewards projecting
-everyone lower and drives `MIN_PRIOR` to the bottom of any grid.
+One trap, worth knowing before you touch the sweep: **tune on pooled RMSE, not
+MAE.** MAE is minimised by the median, and on a target that is mostly zeros the
+median is near zero, so pooled MAE rewards projecting everyone lower and drives
+`MIN_PRIOR` to the bottom of any grid. RMSE is minimised by the mean, which is
+what a squad total adds up; under it `MIN_PRIOR = 24` is an interior optimum and
+no played-only workaround is needed. (Poisson deviance would also target the
+mean, but FPL points can be negative.) The sweep now ranks by RMSE.
 
 `--form-blend 0` still gives the fixtures-only view, and every transfer
 recommendation prints what the move is worth with form switched off — if the
@@ -302,7 +315,7 @@ See `research/FINDINGS.md`.
 ## Tests
 
 ```bash
-./test                          # 59 tests, stdlib unittest, no network
+./test                          # 76 tests, stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```

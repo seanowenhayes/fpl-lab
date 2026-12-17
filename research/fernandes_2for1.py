@@ -83,6 +83,12 @@ FORM_MIN_GAMES = 3        # do not blend before a team has this many matches
 CS_ELASTICITY = 0.55      # defender sensitivity to clean-sheet probability
 ATT_ELASTICITY = 0.45     # attacker sensitivity to team goal expectation
 
+PREV_PRIOR = False        # shrink each player toward his own previous-season
+                          # pts/90 instead of the positional mean. Off until it
+                          # wins the decision replay -- see FINDINGS.md.
+PREV_PRIOR_K = 5.0        # pseudo-90s pulling last season's rate to the
+                          # positional mean (a 3-appearance season is mostly prior)
+
 USE_XG = True             # fit team ratings on expected goals when available
                           # (`team_xg_by_fixture`, below). Measured on 105
                           # gameweeks, 30,529 player-gameweeks: played-only MAE
@@ -139,6 +145,48 @@ def team_xg_by_fixture(con=None):
         if own and con is not None:
             con.close()
 
+
+
+def prev_season_totals(con=None):
+    """{element_id: (total_points, minutes)} for the last completed season.
+
+    Read from ``player_gw_hist`` by stable ``element_code`` and mapped to this
+    season's ids through ``elements.code``, so a player who changed club is
+    still matched. Returns {} when the history is absent.
+    """
+    own = con is None
+    if own:
+        if not os.path.exists(DB):
+            return {}
+        con = sqlite3.connect(DB)
+    try:
+        start = con.execute("SELECT MIN(deadline_time) FROM events").fetchone()[0]
+        year = int(str(start)[:4])
+        current = f"{year}-{(year + 1) % 100:02d}"
+        row = con.execute("SELECT MAX(season) FROM player_gw_hist WHERE season < ?",
+                          (current,)).fetchone()
+        if not row or not row[0]:
+            return {}
+        return {eid: (pts, mins) for eid, pts, mins in con.execute(
+            "SELECT e.id, SUM(h.total_points), SUM(h.minutes) "
+            "FROM player_gw_hist h JOIN elements e ON e.code = h.element_code "
+            "WHERE h.season = ? GROUP BY e.id", (row[0],))}
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+    finally:
+        if own:
+            con.close()
+
+
+def shrink_target(pm, prior):
+    """The rate a player is shrunk toward: his own last season, itself shrunk to
+    the positional mean ``pm``; or ``pm`` when there is no usable prior."""
+    if not PREV_PRIOR or prior is None:
+        return pm
+    pts, mins = prior
+    if not mins or mins <= 0:
+        return pm
+    return (pts + PREV_PRIOR_K * pm) / (mins / 90.0 + PREV_PRIOR_K)
 
 
 def get(path):
@@ -202,16 +250,21 @@ def availability(e):
 def project(boot, fixtures, gw):
     """Return {element_id: projected points for gw}."""
     rat, short = build_ratings(boot, fixtures)
-    return project_with(rat, short, boot["elements"], fixtures, gw)
+    prior = prev_season_totals() if PREV_PRIOR else None
+    return project_with(rat, short, boot["elements"], fixtures, gw,
+                        prior_totals=prior)
 
 
-def project_with(rat, short, elements, fixtures, gw, team_games=None):
+def project_with(rat, short, elements, fixtures, gw, team_games=None,
+                 prior_totals=None):
     """Project one gameweek given ratings, team names and a player snapshot.
 
     Split out from :func:`project` so the backtest can feed it a *leak-free*
     snapshot (season-to-date totals from earlier gameweeks only) without
     touching the live bootstrap payload. ``team_games`` defaults to counting
     finished fixtures in ``fixtures``; pass it explicitly when replaying.
+    ``prior_totals`` ({id: (points, minutes)} last season) is used only when
+    ``PREV_PRIOR`` is on.
     """
     by_team = gw_fixtures(fixtures, gw)
 
@@ -275,8 +328,9 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None):
         exp_min = min((e["minutes"] + MIN_SHRINK * MIN_PRIOR) / (tg + MIN_SHRINK), 90.0)
         # shrunk rate; empirical-Bayes: k pseudo-games at the positional mean
         pm = pos_mean.get(e["element_type"], 5.0)
+        target = shrink_target(pm, (prior_totals or {}).get(e["id"]))
         n90 = max(e["minutes"] / 90.0, 0.1)
-        rate = (e["total_points"] + SHRINK_K * pm) / (n90 + SHRINK_K)
+        rate = (e["total_points"] + SHRINK_K * target) / (n90 + SHRINK_K)
         base = rate * exp_min / 90.0
         att_mult, def_mult = mult.get(tid, (1.0, 1.0))
         m = def_mult if e["element_type"] in (GK, DEF) else att_mult
