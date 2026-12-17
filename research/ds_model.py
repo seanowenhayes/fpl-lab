@@ -52,7 +52,37 @@ SHAPE = {1: 2, 2: 5, 3: 5, 4: 3}
 GOAL_POINTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_POINTS = {1: 4, 2: 4, 3: 1, 4: 0}
 DC_THRESHOLD = {1: 0, 2: 10, 3: 12, 4: 12}
-XG_SEASONS = ("2025-26", "2024-25")
+# Penalty points on top of the xG rate. FPL/Opta xG already includes penalty
+# xG, so adding a bonus for being on penalties counts them twice; off until a
+# backtest shows a non-penalty xG split is worth building.
+PEN_BONUS = False
+
+
+def current_season(con):
+    """'2026-27' style name of the season in progress, from the first deadline."""
+    try:
+        row = con.execute("SELECT MIN(deadline_time) FROM events").fetchone()
+    except sqlite3.Error:
+        row = None
+    if row and row[0]:
+        year = int(str(row[0])[:4])
+        return f"{year}-{(year + 1) % 100:02d}"
+    try:
+        row = con.execute("SELECT MAX(season) FROM player_gw_hist").fetchone()
+    except sqlite3.Error:
+        row = None
+    return row[0] if row and row[0] else None
+
+
+def previous_seasons(con, n=2):
+    """The n most recent *completed* seasons in player_gw_hist, newest first."""
+    cur = current_season(con)
+    try:
+        seasons = [r[0] for r in con.execute(
+            "SELECT DISTINCT season FROM player_gw_hist ORDER BY season DESC")]
+    except sqlite3.Error:
+        return []
+    return [x for x in seasons if cur is None or x < cur][:n]
 
 
 def read_sql(con, sql, params=()):
@@ -120,11 +150,12 @@ def fit_team_ratings(con, before_gw=None, ridge=2.0):
         )
 
     code_to_id = dict(zip(teams["code"], teams["id"]))
-    prior = read_sql(
+    prev = previous_seasons(con, 2)
+    prior = (read_sql(
         con,
-        "SELECT * FROM v_team_xg WHERE season IN (?, ?)",
-        XG_SEASONS,
-    )
+        "SELECT * FROM v_team_xg WHERE season IN (%s)" % ",".join("?" * len(prev)),
+        tuple(prev),
+    ) if prev else pd.DataFrame(columns=["season", "fixture_id"]))
     for (season, fixture_id), g in prior.groupby(["season", "fixture_id"]):
         if len(g) != 2:
             continue
@@ -145,7 +176,7 @@ def fit_team_ratings(con, before_gw=None, ridge=2.0):
                 "ax": float(arow.iloc[0]["xg_for"]),
                 "hxa": float(hrow.iloc[0]["xg_against"]),
                 "axa": float(arow.iloc[0]["xg_against"]),
-                "weight": 0.45 if season == "2025-26" else 0.20,
+                "weight": 0.45 if prev and season == prev[0] else 0.20,
             }
         )
 
@@ -255,6 +286,9 @@ def aggregate_player_stats(con, before_gw=None):
 
 
 def prior_player_stats(con):
+    prev = previous_seasons(con, 1)
+    if not prev:
+        return pd.DataFrame(columns=["element_code", "n90"])
     pg = read_sql(
         con,
         """
@@ -262,8 +296,9 @@ def prior_player_stats(con):
                goals_scored, assists, clean_sheets, goals_conceded, saves,
                bonus, bps, expected_goals, expected_assists,
                defensive_contribution, yellow_cards, red_cards, penalties_missed
-        FROM player_gw_hist WHERE season = '2025-26'
+        FROM player_gw_hist WHERE season = ?
         """,
+        (prev[0],),
     )
     for col in ("expected_goals", "expected_assists", "defensive_contribution"):
         pg[col] = pd.to_numeric(pg[col], errors="coerce").fillna(0.0)
@@ -400,9 +435,11 @@ def build_player_table(con, before_gw=None, assume_fit=False):
         threshold = DC_THRESHOLD.get(pos, 0)
         dc_prob = 0.0
         if threshold:
-            if c is not None and c["games"] > 0:
+            if c is not None and c["pany"] > 0:
+                # per appearance, so multiplying by pany later is not a
+                # second discount for the games he missed
                 hits = c["dc10"] if threshold == 10 else c["dc12"]
-                dc_prob = (hits + 4.0 * 0.35) / (team_games.get(int(e["team_id"]), 1) + 4.0)
+                dc_prob = (hits + 4.0 * 0.35) / (c["pany"] + 4.0)
             else:
                 dc_prob = 0.35
 
@@ -411,7 +448,7 @@ def build_player_table(con, before_gw=None, assume_fit=False):
         assist_rate = 0.75 * xa_rate + 0.25 * assists_rate
         pen_order = e.get("penalties_order")
         pen_pts = 0.0
-        if isinstance(pen_order, (int, float)) and not pd.isna(pen_order):
+        if PEN_BONUS and isinstance(pen_order, (int, float)) and not pd.isna(pen_order):
             if int(pen_order) == 1:
                 pen_pts = 0.08 * GOAL_POINTS[pos]
             elif int(pen_order) == 2:
@@ -488,8 +525,7 @@ def project_players(players, team_model, fixtures, gws):
                 - 3.0 * float(p["red_rate"]) * exp_min / 90.0
             pens = -2.0 * float(p["pensmiss_rate"]) * exp_min / 90.0
             pts = app + goals + assists + cs + conceded + saves + bonus + dc + cards + pens
-            if pany > 0:
-                pts += float(p["pen_pts"])
+            pts += pany * float(p["pen_pts"])
             per_gw[gw] += pts
             comps[gw] = {
                 "app": app, "goals": goals, "assists": assists, "cs": cs,
@@ -503,7 +539,68 @@ def project_players(players, team_model, fixtures, gws):
     return proj, detail
 
 
+def simulate_draws(p, team_model, team_fixtures, n, rng):
+    """``n`` simulated point totals for one player row over ``team_fixtures``
+    ([(gw, opponent_id, was_home), ...]). See :func:`simulate_players`."""
+    pany = float(p["pany"])
+    if pany <= 0:
+        return np.zeros(n)
+    p_start_given_play = min(float(p["p60"]) / pany, 1.0)
+    pos = int(p["pos"])
+    total = np.zeros(n)
+    for gw, opp, home in team_fixtures:
+        lh, la = team_model.lambdas(int(p["team_id"]), opp) if home else \
+            team_model.lambdas(opp, int(p["team_id"]))
+        lf, lc = (lh, la) if home else (la, lh)
+        attack_mult = lf / max(team_model.league_avg, 0.5)
+
+        played = rng.random(n) < pany
+        started = played & (rng.random(n) < p_start_given_play)
+        mins = np.where(started, 90.0, np.where(played, 25.0, 0.0))
+        share = mins / 90.0
+
+        def pois(rate):
+            return rng.poisson(np.maximum(rate * share, 1e-12))
+
+        def bern(rate):
+            return rng.random(n) < np.minimum(rate * share, 1.0)
+
+        app = played.astype(float) + started.astype(float)
+        goals = pois(float(p["goal_rate"]) * attack_mult)
+        assists = pois(float(p["assist_rate"]) * attack_mult)
+        conceded = pois(lc)
+        cs = (started & (conceded == 0)).astype(float) * CS_POINTS[pos]
+        conceded_pts = -np.floor(conceded / 2.0) if pos in (1, 2) else np.zeros(n)
+        saves = np.floor(pois(float(p["saves_rate"])) / 3.0) if pos == 1 else np.zeros(n)
+        bonus = pois(float(p["bonus_rate"]))
+        dc = (played & (rng.random(n) < float(p["dc_prob"]))).astype(float) * 2.0 \
+            if pos in (2, 3, 4) else np.zeros(n)
+        yellow = bern(float(p["yellow_rate"]))
+        red = bern(float(p["red_rate"]))
+        pens = bern(float(p["pensmiss_rate"]))
+        total += (
+            app + goals * GOAL_POINTS[pos] + assists * 3.0 + cs + conceded_pts
+            + saves + bonus + dc - yellow.astype(float) - 3.0 * red.astype(float)
+            - 2.0 * pens.astype(float)
+        )
+        total += played * float(p["pen_pts"])
+    return total
+
+
 def simulate_players(players, team_model, fixtures, gws, n=2000, seed=7):
+    """Monte Carlo points per player over ``gws``.
+
+    Each draw is one coherent match: the player plays with probability
+    ``pany``, starts (60+ minutes) only if he plays, and is on the pitch for 90
+    minutes as a starter or 25 as a substitute -- the same split ``exp_min``
+    is built from, so the simulated mean tracks :func:`project_players`.
+    Goals conceded are drawn once and the clean sheet is derived from them, so
+    a defender cannot keep a clean sheet and concede two.
+
+    Players are simulated independently: teammates' returns are not
+    correlated, so this is right for one player's ceiling and understates the
+    variance of a stacked squad.
+    """
     rng = np.random.default_rng(seed)
     fmap = fixture_map(fixtures, gws)
     out = {}
@@ -514,40 +611,7 @@ def simulate_players(players, team_model, fixtures, gws, n=2000, seed=7):
                 "p_haul": 0.0, "p_big": 0.0,
             }
             continue
-        total = np.zeros(n)
-        for gw, opp, home in fmap.get(int(p["team_id"]), []):
-            lh, la = team_model.lambdas(int(p["team_id"]), opp) if home else \
-                team_model.lambdas(opp, int(p["team_id"]))
-            lf, lc = (lh, la) if home else (la, lh)
-            attack_mult = lf / max(team_model.league_avg, 0.5)
-            p_cs = math.exp(-lc)
-            exp_min = float(p["exp_min"])
-            pany = float(p["pany"])
-            p60 = float(p["p60"])
-            pos = int(p["pos"])
-            played = rng.random(n) < pany
-            started = rng.random(n) < p60
-            app = played.astype(float) + started.astype(float)
-            goals = rng.poisson(max(float(p["goal_rate"]) * exp_min / 90.0 * attack_mult, 1e-9), n) * played
-            assists = rng.poisson(max(float(p["assist_rate"]) * exp_min / 90.0 * attack_mult, 1e-9), n) * played
-            cs = (started & (rng.random(n) < p_cs)).astype(float) * CS_POINTS[pos]
-            conceded = np.floor(rng.poisson(max(lc * exp_min / 90.0, 1e-9), n) / 2.0) * played
-            conceded_pts = -conceded if pos in (1, 2) else np.zeros(n)
-            saves = np.floor(rng.poisson(max(float(p["saves_rate"]) * exp_min / 90.0, 1e-9), n) / 3.0) \
-                if pos == 1 else np.zeros(n)
-            bonus = rng.poisson(max(float(p["bonus_rate"]) * exp_min / 90.0, 1e-9), n) * played
-            dc = (played & (rng.random(n) < float(p["dc_prob"]))).astype(float) * 2.0 \
-                if pos in (2, 3, 4) else np.zeros(n)
-            yellow = rng.random(n) < min(float(p["yellow_rate"]) * exp_min / 90.0, 1.0)
-            red = rng.random(n) < min(float(p["red_rate"]) * exp_min / 90.0, 1.0)
-            pens = rng.random(n) < min(float(p["pensmiss_rate"]) * exp_min / 90.0, 1.0)
-            total += (
-                app + goals * GOAL_POINTS[pos] + assists * 3.0 + cs + conceded_pts
-                + saves + bonus + dc - yellow.astype(float) - 3.0 * red.astype(float)
-                - 2.0 * pens.astype(float)
-            )
-            if pany > 0:
-                total += float(p["pen_pts"])
+        total = simulate_draws(p, team_model, fmap.get(int(p["team_id"]), []), n, rng)
         out[int(p["id"])] = {
             "mean": float(total.mean()),
             "sd": float(total.std()),
