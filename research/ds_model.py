@@ -43,6 +43,9 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import lil_matrix
 from scipy.stats import spearmanr
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from projection import gw_club  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
@@ -105,9 +108,10 @@ def fit_team_ratings(con, before_gw=None, ridge=2.0):
         con,
         """
         SELECT p.element_id, p.gw, p.expected_goals, p.expected_goals_conceded,
-               p.minutes, p.goals_scored, p.goals_conceded, e.team_id
+               p.minutes, p.goals_scored, p.goals_conceded,
+               {club} AS team_id
         FROM player_gw p JOIN elements e ON e.id = p.element_id
-        """,
+        """.format(club=gw_club(con)),
     )
     current = current[current["minutes"] > 0].copy()
     current["xg_conceded"] = (
@@ -769,6 +773,11 @@ def optimise_squad(pool, mean, state, max_transfers, budget, objective=None,
     r = np.zeros(nv)
     r[2 * n:3 * n] = 1
     add(r, 1, 1)
+    from squad import CAPTAIN_GK
+    if not CAPTAIN_GK:  # no armband on a keeper; see squad.CAPTAIN_GK
+        r = np.zeros(nv)
+        r[2 * n:3 * n] = np.array([1.0 if x == 1 else 0.0 for x in pos])
+        add(r, 0, 0)
 
     if max_transfers is not None:
         for i in range(n):

@@ -720,17 +720,43 @@ setting wins. Pooled RMSE prefers heavy shrinkage (k=30) and the decisions
 prefer light shrinkage. That is the fourth time a forecast-metric improvement
 has failed the decision test in this project.
 
-## Open issues noticed, not fixed
+## Open issues, fixed (2026-12-17)
 
-* **Mid-season transfers and team xG.** `team_xg_by_fixture` and ds_model's
-  `fit_team_ratings` credit a player's xG to his club *at the deadline*
-  (`elements.team_id`), because `/event/{gw}/live/` carries no club. After the
-  January window, a mover's earlier xG goes with him. The fix is to store the
-  fixture id per player-gameweek in `build_db.py` (the live payload's `explain`
-  block has it).
-* **5-2-3.** `squad.FORMATIONS` lists seven formations. FPL's stated rule (1
-  GK, at least 3 DEF, at least 1 FWD) would also allow 5-2-3. Check the
-  official rules before adding it.
-* **Goalkeeper captains.** The mean-only armband can land on a high-floor
-  goalkeeper (Tzolakis, projected 5.1–5.9 for GW16–20). That is the ceiling
-  problem again.
+* **Mid-season transfers and team xG.** Team xG used to credit a player's xG
+  to his club *today* (`elements.team_id`), so a mover's earlier xG went with
+  him. `build_db.py` now stores `player_gw.team_id`, the club that gameweek.
+  `/event/{gw}/live/` names the fixture in its `explain` block but not the
+  player's side, so `gameweek_clubs` picks the side that recurs in his
+  neighbouring gameweeks (weighted 1/distance). That follows a mover across
+  the switch, including an early game against his future club.
+  `team_xg_by_fixture`, ds_model's `fit_team_ratings`, `backtest.snapshot_before`
+  (the club at the time) and `ds_hist` all use it. This season it moves six
+  played rows (late-August deadline moves: Grealish, Ndiaye, Enzo, Muñoz,
+  Iroegbunam). Live backtest MAE diff: −0.1404 → −0.1405. It matters after
+  January.
+* **5-2-3 is legal.** The official rule is 1 GK, at least 3 DEF, 2 MID and
+  1 FWD ([premierleague.com, "FPL basics: managing your team"](https://www.premierleague.com/en/news/2174899)),
+  which gives eight formations, not seven. A test had pinned the wrong rule
+  (`test_forward_cannot_cover_a_midfielder_with_five_defenders`); it now says
+  the opposite. Autosubs and the lineup legality check use all eight.
+  *Choosing* 5-2-3 is a different question, and the decision replay answers it:
+
+  | formations the model may pick | pts/GW vs last-3 | in-sample | holdout | captain |
+  |---|---|---|---|---|
+  | old seven, old autosub rule | +3.61 | +2.51 | +5.80 | 6.46 |
+  | all eight | +3.01 | +2.24 | +4.54 | 6.19 |
+  | seven, autosubs on the real rule (shipped) | **+3.64** | +2.53 | +5.86 | 6.46 |
+
+  Picking 5-2-3 lost in both seasons where it changed anything (2024-25
+  −0.57, 2025-26 −1.26). A third forward beats a third midfielder on mean
+  projection and loses on the pitch, which hints that forward projections run
+  high against midfielders'. One chain of decisions per season makes it noisy.
+  `squad.SELECT_FORMATIONS` (and the planner's MID ≥ 3) leaves it out.
+* **Goalkeeper captains.** `squad.CAPTAIN_GK = False`: no armband on a keeper
+  in `best_xi`, the planner or ds_model's MILP. History cannot test it: in five
+  seasons of replay the chosen armband never went to a keeper (they topped
+  4,413 of ~2.4M candidate XIs, by 0.21 projected points on average), so both
+  settings score the same. Off is a judgement: the expected cost is that 0.21,
+  and a keeper's ceiling is far below an attacker's. It moved the live plan's
+  GW16–20 armbands from Tzolakis to Haaland/Wirtz; the moves are unchanged.
+  `decision_replay.py --gk-captain yes` restores the old behaviour.

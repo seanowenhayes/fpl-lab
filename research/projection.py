@@ -149,10 +149,11 @@ def team_xg_by_fixture(con=None):
         for fid, ev, th, ta in fx:
             per_event.setdefault((ev, th), []).append(fid)
             per_event.setdefault((ev, ta), []).append(fid)
+        club = gw_club(con)
         xg = {(ev, team): total for ev, team, total in con.execute(
-            "SELECT p.gw, e.team_id, SUM(p.expected_goals) FROM player_gw p "
+            f"SELECT p.gw, {club}, SUM(p.expected_goals) FROM player_gw p "
             "JOIN elements e ON e.id = p.element_id "
-            "WHERE p.expected_goals IS NOT NULL GROUP BY p.gw, e.team_id")}
+            f"WHERE p.expected_goals IS NOT NULL GROUP BY p.gw, {club}")}
         out = {}
         for fid, ev, th, ta in fx:
             if len(per_event[(ev, th)]) != 1 or len(per_event[(ev, ta)]) != 1:
@@ -168,6 +169,15 @@ def team_xg_by_fixture(con=None):
         if own and con is not None:
             con.close()
 
+
+
+def gw_club(con):
+    """SQL for a player-gameweek's club: player_gw.team_id (the club that week,
+    stored by build_db) where present, else elements.team_id (the club today).
+    Older databases have no player_gw.team_id, hence the check. Expects the
+    aliases p (player_gw) and e (elements)."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(player_gw)")}
+    return "COALESCE(p.team_id, e.team_id)" if "team_id" in cols else "e.team_id"
 
 
 def prev_season_totals(con=None):

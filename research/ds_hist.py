@@ -68,7 +68,7 @@ def season_db(src, season):
             team_h INTEGER, team_a INTEGER, team_h_score INTEGER,
             team_a_score INTEGER, finished INTEGER);
         CREATE TABLE player_gw (element_id INTEGER, gw INTEGER,
-            {", ".join(c + " REAL" for c in STAT_COLS)});
+            {", ".join(c + " REAL" for c in STAT_COLS)}, team_id INTEGER);
         CREATE TABLE player_gw_hist ({", ".join(HIST_COLS)});
         CREATE TABLE elements (id INTEGER PRIMARY KEY, code INTEGER,
             team_id INTEGER, element_type INTEGER, web_name TEXT,
@@ -91,8 +91,9 @@ def season_db(src, season):
         "team_a_score, finished FROM fixtures_hist WHERE season = ?", (season,)))
     sums = ", ".join(f"SUM(COALESCE({c}, 0))" for c in STAT_COLS)
     db.executemany(
-        f"INSERT INTO player_gw VALUES ({','.join('?' * (2 + len(STAT_COLS)))})",
-        src.execute(f"SELECT element_code, gw, {sums} FROM player_gw_hist "
+        f"INSERT INTO player_gw VALUES ({','.join('?' * (3 + len(STAT_COLS)))})",
+        src.execute(f"SELECT element_code, gw, {sums}, MAX(team_code) "
+                    f"FROM player_gw_hist "
                     f"WHERE season = ? GROUP BY element_code, gw", (season,)))
     db.executemany(
         f"INSERT INTO player_gw_hist VALUES ({','.join('?' * len(HIST_COLS))})",

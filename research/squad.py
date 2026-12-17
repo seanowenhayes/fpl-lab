@@ -30,7 +30,9 @@ GK, DEF, MID, FWD = 1, 2, 3, 4
 POS_NAME = {GK: "GKP", DEF: "DEF", MID: "MID", FWD: "FWD"}
 SQUAD_SHAPE = {GK: 2, DEF: 5, MID: 5, FWD: 3}
 
-# The seven formations FPL actually permits, as (DEF, MID, FWD).
+# Every formation FPL permits, as (DEF, MID, FWD): 1 GK, at least 3 DEF,
+# 2 MID and 1 FWD (premierleague.com "FPL basics: managing your team"), which
+# within a 5/5/3 squad gives these eight. 5-2-3 was missing until 2026-12.
 FORMATIONS = (
     (3, 5, 2),
     (3, 4, 3),
@@ -39,7 +41,28 @@ FORMATIONS = (
     (4, 5, 1),
     (5, 3, 2),
     (5, 4, 1),
+    (5, 2, 3),
 )
+# What best_xi may pick from. Autosubs and legality checks always use
+# FORMATIONS, which is the rule; selection is narrower. Letting the model pick
+# 5-2-3 cost 0.6 pts/GW in the decision replay (+3.01 vs +3.64, lower in both
+# seasons where it changed anything): a mean-only third forward beat a third
+# midfielder on paper and lost on the pitch. See FINDINGS "5-2-3".
+SELECT_FORMATIONS = tuple(f for f in FORMATIONS if f != (5, 2, 3))
+
+# Whether the armband may go to a goalkeeper. The mean-only captain can land on
+# a high-floor keeper whose ceiling is far below an attacker's; see FINDINGS
+# "Goalkeeper captains": history cannot test it (the replay's armband never
+# went to a keeper in five seasons), so this is a judgement: when a keeper does
+# top the XI it is by 0.21 projected points on average, less than the ceiling
+# an attacker gives up.
+CAPTAIN_GK = False
+
+
+def captain_of(xi):
+    """Highest projection in the XI, outfield only unless CAPTAIN_GK."""
+    pool = xi if CAPTAIN_GK else [p for p in xi if p["pos"] != GK] or xi
+    return max(pool, key=lambda p: p["proj"])
 
 
 class Xi:
@@ -81,11 +104,11 @@ def best_xi(squad, captain_multiplier=2, bench_boost=False, bench_weight=0.0):
     keeper = max(gk, key=lambda p: p["proj"])
 
     best = None
-    for nd, nm, nf in FORMATIONS:
+    for nd, nm, nf in SELECT_FORMATIONS:
         if nd > len(defs) or nm > len(mids) or nf > len(fwds):
             continue
         xi = [keeper] + defs[:nd] + mids[:nm] + fwds[:nf]
-        captain = max(xi, key=lambda p: p["proj"])
+        captain = captain_of(xi)
         score = (sum(p["proj"] for p in xi)
                  + (captain_multiplier - 1) * captain["proj"])
         xi_ids = {p["id"] for p in xi}
