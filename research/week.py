@@ -13,7 +13,7 @@ Refresh the account state first:
 
 Options:
     --no-refresh-prompt   skip the reminder when the snapshot is stale
-    --only team|transfers|chips|bench|wildcard
+    --only team|lineup|transfers|chips|bench|wildcard
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-from fernandes_2for1 import get  # noqa: E402
+from projection import get  # noqa: E402
 
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
 PY = sys.executable
@@ -73,7 +73,9 @@ def header():
     age = time.time() - os.path.getmtime(SNAPSHOT)
     t = snap["transfers"]
     chips = snap.get("chips", {})
-    live = [k for k, v in chips.items() if "available" in str(v)]
+    live = [k if v == "available" else f"{k} (blocked this GW)"
+            for k, v in chips.items()
+            if v == "available" or str(v).startswith("blocked")]
     print(f"state  : snapshot {age / 3600:.1f}h old | picks updated "
           f"{(snap.get('picks_last_updated') or '?')[:16]}")
     ft_left = max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0)
@@ -107,8 +109,8 @@ def render_squad(snap):
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
     gw = next(e["id"] for e in boot["events"] if e["is_next"])
-    import fernandes_2for1 as F
-    from fernandes_2for1 import project_horizon
+    import projection as F
+    from projection import project_horizon
     F._IDX = {e["id"]: e["element_type"] for e in boot["elements"]}
     proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + 4)))
     pos = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
@@ -139,8 +141,8 @@ def run(title, args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", choices=("team", "transfers", "chips", "bench",
-                                       "wildcard"))
+    ap.add_argument("--only", choices=("team", "lineup", "transfers", "chips",
+                                       "bench", "wildcard"))
     ap.add_argument("--no-refresh-prompt", action="store_true")
     a = ap.parse_args()
 
@@ -149,9 +151,12 @@ def main():
 
     if only in (None, "team"):
         render_squad(snap)
+    if only in (None, "lineup"):
+        run("LINEUP -- apply the model's XI, armband and bench",
+            ["research/lineup.py"])
     if only in (None, "transfers"):
         run("TRANSFERS -- 1 premium vs 2 players",
-            ["research/fernandes_2for1.py", "--top", "6"])
+            ["research/transfers.py", "--top", "6"])
     if only in (None, "chips"):
         run("CHIP CALENDAR", ["research/chip_calendar.py"])
     if only in (None, "bench"):

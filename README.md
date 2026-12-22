@@ -21,9 +21,20 @@ One loop, every gameweek. Refresh state first, then analyse.
 ./weekly             # full analysis
 ```
 
-That's it. `./weekly team|transfers|chips|bench|wildcard` runs one section only,
-`./weekly backtest` grades the projection engine against finished gameweeks, and
-`./weekly status` shows snapshot age, bank, free transfers and chips.
+That's it. `./weekly team|lineup|transfers|chips|bench|wildcard` runs one
+section only, `./weekly backtest` grades the projection engine against finished
+gameweeks, `./weekly replay` scores the decisions the tool would have made,
+`./weekly ds` runs the alternative decision-support model (`./weekly ds
+--backtest` grades it on the current season), and `./weekly status` shows
+snapshot age, bank, free transfers and chips.
+
+`./weekly lineup` is the one to read first each week. It re-scores your **current
+picks** against the model's best legal selection from the same fifteen players
+and prints the swaps, the armband and the autosub order. The transfer optimiser
+has always computed that XI internally, but until now nothing told you to move
+the players — which cost about 7.9 projected points in GW11 alone, when two new
+signings sat on the bench and the armband was on a 4.0 projection instead of a
+6.1 one. It is free, and it is the step that makes the replay numbers real.
 
 The refresh is two steps because of DataDome: `/api/my-team/` returns **403 to
 curl, Python and any non-browser client**, so the only way to read your bank,
@@ -54,7 +65,8 @@ gameweek history, de-vigged odds.
 | table | rows | what |
 |---|---|---|
 | `teams` / `elements` / `events` / `fixtures` | 20 / 667 / 38 / 380 | current-season snapshots |
-| `player_gw` | 4,550 | one row per player per gameweek |
+| `player_gw` | 6,562 | one row per player per gameweek, current season |
+| `player_gw_hist` | 142,912 | the same, six seasons back (2021/22 →), keyed on `elements.code` |
 | `matches` | 1,960 | results + closing odds, 2021/22 → 2026/27 |
 | `my_squad` / `my_state` / `my_chips` | 15 / 6 / 4 | your account |
 
@@ -81,6 +93,46 @@ a single call — 7 requests instead of 700 `element-summary` calls, which is wh
 the rebuild is fast. `./weekly install` rebuilds the database too, so
 `my_squad` stays in sync with your transfers.
 
+### Past seasons
+
+`player_gw` only holds the season in progress, because that is all the API
+serves at match level. `player_gw_hist` fills the gap:
+
+```
+python3 research/ingest_history.py --status          # coverage + integrity
+python3 research/ingest_history.py                   # 2021/22 → now
+python3 research/ingest_history.py --from 2016-17    # no xG before 2022/23
+python3 research/ingest_history.py --rebuild         # refetch + reload
+```
+
+It reads the vaastav/Fantasy-Premier-League archive, caches the ~230 CSVs under
+`research/cache/history/`, and keys everything on the stable player and team
+`code` rather than the season-local `id`, so history joins to live data with no
+name matching:
+
+```sql
+-- a player's whole career in the data, by stable code
+SELECT h.season, SUM(h.total_points) pts, SUM(h.goals_scored) goals
+FROM player_gw_hist h JOIN elements e ON e.code = h.element_code
+WHERE e.web_name = 'Haaland' GROUP BY h.season;
+
+-- team xG per fixture (2023/24 onward; see v_team_xg)
+SELECT season, gw, team, ROUND(xg_for, 2), ROUND(xg_against, 2)
+FROM v_team_xg WHERE season = '2024-25' AND gw = 12 ORDER BY xg_for DESC;
+```
+
+`v_team_xg` aggregates the player rows: `xg_for` is a straight `SUM`, because a
+player's xG is his own, but `expected_goals_conceded` is credited to every
+player on the pitch, so `xg_against` divides by player-minutes to get back on a
+90-minute scale. It is only populated from 2023/24 — the archive carries the
+columns in 2022/23 but leaves them at zero until gameweek 16.
+
+`--status` ends with a reconciliation: player goals plus own goals must equal
+the real match totals in `matches`. It does, to the goal, in all six seasons —
+which is what catches a dropped gameweek or a bad join. The primary key is
+`(season, element_code, fixture_id)`, not `(season, element_code, gw)`: history
+has 5,531 double-gameweek player-rows, and a player can play twice in one week.
+
 ## Research
 
 `research/` holds the analysis. `research/FINDINGS.md` has the market verdict.
@@ -95,9 +147,27 @@ the rebuild is fast. `./weekly install` rebuilds the database too, so
   and what it gains over the squad you have. Prices Wildcard and Free Hit.
 - `backtest.py` — walk-forward, leak-free grading of the player projection
   against finished gameweeks: RMSE, MAE, Spearman, calibration, captaincy.
+- `backtest_hist.py` — the same, over five complete seasons from
+  `player_gw_hist` (174 gameweeks), plus `--sweep` to re-derive the constants.
+- `ds_model.py` — an alternative decision-support model (xG team ratings,
+  component player projections, Monte Carlo ceilings, MILP squad optimiser).
+  `./weekly ds` prints its recommendation; `./weekly ds --backtest` grades it
+  walk-forward on the season in progress with the same metrics as
+  `backtest.py`, so it has to earn a recommendation rather than assume one.
 - `odds_vs_fdr.py` — does the betting market beat a form-based ratings model at
   predicting clean sheets and team goals? (5 real seasons, paired bootstrap)
-- `fernandes_2for1.py` — enumerates every legal 1- and 2-transfer variant,
+- `xg_vs_market.py` — the follow-up: the same test with the baseline fitted on
+  expected goals (`v_team_xg`) instead of actual goals. Also scores a GBM and
+  TabPFN as extra rows.
+- `projection.py` — the shipped projection model (ratings, shrunk rates,
+  form). Every other tool imports it. Formerly `fernandes_2for1.py`.
+- `ds_hist.py` — grades `ds_model.py` on the three xG seasons, paired
+  against the shipped model on identical player-gameweeks, plus a decision
+  replay of the two head to head.
+- `planner.py` (`./weekly plan`) — solves the next N gameweeks at once as a
+  MILP: when to bank a free transfer, when a -4 pays, and the order of moves.
+  Decay and bench weight are untested guesses; act on this week's row only.
+- `transfers.py` — enumerates every legal 1- and 2-transfer variant,
   projects the next N gameweeks, picks best XI and captain, and prints a
   HOLD / do-it verdict. `--top`, `--horizon`, `--gw`.
 - `barry_upgrade.py` — scans every affordable bench upgrade and computes
@@ -105,55 +175,155 @@ the rebuild is fast. `./weekly install` rebuilds the database too, so
 - `chip_calendar.py` — ranks gameweeks for Triple Captain and Free Hit and
   resolves the case where both peak in the same GW. `--from`, `--to`.
 
-Model in one line: an expanding Maher-style attack/defence rating fitted on
-finished matches gives each team a goal expectancy and a clean-sheet
-probability per fixture; player rates are shrunk toward positional means, scaled
-by expected minutes, adjusted by the fixture multiplier, then blended 50/50
-with the player's own last-five-gameweek form. Availability follows FPL's
-`chance_of_playing_next_round` rather than a flat status flag.
+Model in one line: an expanding Maher-style attack/defence rating gives each
+team a goal expectancy and a clean-sheet probability per fixture; player rates
+are shrunk toward positional means, scaled by expected minutes, adjusted by the
+fixture multiplier, then blended with the player's own last-five-gameweek form.
+Availability follows FPL's `chance_of_playing_next_round` rather than a flat
+status flag.
 
-The two constants that matter most are `SHRINK_K` and `MIN_PRIOR` in
-`fernandes_2for1.py`; `research/backtest.py` is how they were chosen and how to
-re-check them after a rules or data change.
+The ratings are fitted on **team xG, not goals** — `team_xg_by_fixture` sums the
+individual player xG already in `player_gw`, with a per-fixture fallback to goals
+and double gameweeks skipped (the live endpoint aggregates them). Worth a
+played-only MAE of 0.005 and +0.154 on the top-10 mean actual over 105
+gameweeks; `F.USE_XG = False` reverts it, and `backtest_hist.py --sweep-xg`
+re-measures. See `research/FINDINGS.md`.
+
+The three constants that matter most are `SHRINK_K`, `MIN_PRIOR` and
+`FORM_BLEND` in `projection.py`. All three are now set from five seasons of
+history rather than four gameweeks — `python3 research/backtest_hist.py --sweep`
+is how, and `research/FINDINGS.md` has the grid. `SHRINK_K` and `MIN_PRIOR` are
+deliberately not tuned to the grid edge: their surfaces are flat, so moving them
+would be fitting noise. `FORM_BLEND` did move, 0.5 → 0.3.
+
+The ratings use an **expanding** window: no within-season decay, so a match in
+August counts as much as last week's. That was tested and kept deliberately —
+`Ratings(half_life=8)` down-weights older matches, and it improves average
+played error (P=0.998) without moving the players the model actually recommends
+(top-10 flat, P=0.560) while degrading the team clean-sheet probabilities the
+same fit produces. `backtest_hist.py --sweep-half-life` reproduces the table in
+`research/FINDINGS.md`.
 
 - `build_db.py` — builds `fpl.db` from the public API plus the odds CSVs.
   `--status` prints table sizes.
+- `ingest_history.py` — backfills `player_gw_hist` with match-level player
+  stats for past seasons, from the vaastav/Fantasy-Premier-League archive
+  (`./weekly data` does not touch this table).
 
 ## Is the projection any good?
 
-`./weekly backtest` replays every finished gameweek using only what was known
-before its deadline (player rows `gw < t`, ratings fitted on matches before `t`)
-and grades the output against actual points.
+Two backtests, same leak-free rule: for a target gameweek the model sees player
+rows with `gw < t` and ratings fitted only on finished matches before `t`.
 
-Latest run (2026/27 GW4-7, 1,650 player-gameweeks):
+`./weekly backtest` replays the season in progress (four to ten gameweeks).
+`research/backtest_hist.py` replays five complete seasons from `player_gw_hist`
+— 174 gameweeks, 84,839 player-gameweeks — which is the sample that can tell a
+real 0.1 MAE apart from noise.
 
-| model | RMSE | MAE | Spearman |
-|---|---|---|---|
-| projection | **2.76** | **1.82** | 0.469 |
-| last-3 average | 2.92 | 1.94 | 0.483 |
-| points per game | 2.87 | 1.95 | 0.459 |
+Five seasons (2021/22–2025/26), ratings fitted on actual goals — xG does not
+exist before 2023/24, so this is the longest clean window:
 
-Paired bootstrap on per-player absolute error: the projection beats the last-3
-average by 0.118 MAE, 95% CI [0.069, 0.166], model better in 100% of resamples.
+| model | RMSE | MAE | Spearman | Spearman (played) |
+|---|---|---|---|---|
+| projection | **2.44** | **1.50** | **0.547** | **0.301** |
+| last-3 average | 2.67 | 1.61 | 0.544 | 0.264 |
+| points per game | 2.51 | 1.60 | 0.480 | 0.294 |
+
+Paired bootstrap: the projection beats the last-3 average by 0.103 MAE, 95% CI
+[0.095, 0.111], model better in 100% of resamples.
+
+The shipped model fits its ratings on **xG**, so the three xG seasons are the
+configuration that actually runs — `--xg-weight 1` replays it, and it is the one
+to compare against the row above:
+
+| model | RMSE | MAE | Spearman | Spearman (played) |
+|---|---|---|---|---|
+| projection (xG, 2023/24–2025/26) | 2.44 | **1.50** | **0.551** | **0.318** |
+| last-3 average | 2.66 | 1.60 | 0.560 | 0.273 |
+| points per game | 2.50 | 1.59 | 0.491 | 0.304 |
+
+```bash
+python3 research/backtest_hist.py            # five seasons, current constants
+python3 research/backtest_hist.py --sweep    # re-derive SHRINK_K/MIN_PRIOR/form
+python3 research/backtest_hist.py --sweep-xg # ratings on goals vs xG
+python3 research/backtest_hist.py --sweep-prev-prior  # last-season prior vs positional
+python3 research/backtest_hist.py --season 2023-24
+python3 research/backtest_hist.py --holdout none      # no holdout split
+```
+
+**Holdout.** The latest complete season (2025-26) is held out by default: every
+sweep tunes on the earlier seasons only, then scores its winner on the holdout
+once, and the plain report prints in-sample and holdout separately.
+`decision_replay.py` marks it with `*` and prints its delta on its own line.
+The constants that shipped before this existed were chosen on every season, so
+the holdout is only fully clean for changes made from here on.
 
 The backtest is also what found two bugs: expected minutes were shrunk toward
 72 (a starter's number), which over-projected every rotation player and made
 the model *worse* than a naive average; and ignoring recent form. Both are
 fixed, and `tests/` now locks the behaviour in.
 
-Caveat: injury/news is not reconstructable from the archive, so the replay
-assumes everyone is fit. Trust the ranking comparison, not the absolute points.
+Caveat: injury/news is not reconstructable from the archive, so both replays
+assume everyone is fit. Trust the ranking comparison, not the absolute points —
+and note the five-season numbers are not comparable to the live ones, because
+the live replay implicitly benches injured players and this one does not.
 
-The form blend is the least certain part of the model: it improves pooled error
-but not clearly the top-10 picks (see `research/FINDINGS.md`). `--form-blend 0`
-gives the fixtures-only view, and every transfer recommendation prints what the
-move is worth with form switched off — if the gain vanishes, treat it as a
-form bet, not a transfer.
+### The constants
+
+`FORM_BLEND` is now evidence-based rather than exposed. On 174 gameweeks,
+turning form off costs 0.006 played-only MAE (P=0.998) and drops rank
+correlation from 0.547 to 0.504; the weight itself is 0.3, down from 0.5
+(`research/backtest_hist.py --sweep`). `SHRINK_K` and `MIN_PRIOR` were left
+alone: the surface is flat over a 60× range in `SHRINK_K`, and `MIN_PRIOR = 24`
+is the played-only optimum.
+
+One trap, worth knowing before you touch the sweep: **tune on pooled RMSE, not
+MAE.** MAE is minimised by the median, and on a target that is mostly zeros the
+median is near zero, so pooled MAE rewards projecting everyone lower and drives
+`MIN_PRIOR` to the bottom of any grid. RMSE is minimised by the mean, which is
+what a squad total adds up; under it `MIN_PRIOR = 24` is an interior optimum and
+no played-only workaround is needed. (Poisson deviance would also target the
+mean, but FPL points can be negative.) The sweep now ranks by RMSE.
+
+`--form-blend 0` still gives the fixtures-only view, and every transfer
+recommendation prints what the move is worth with form switched off — if the
+gain vanishes, the move is a form bet, not a transfer.
+
+### Does any of that improve the decisions?
+
+Error metrics are the wrong instrument for a tool whose output is "pick these
+fifteen". `./weekly replay` answers the right question: it replays 105
+gameweeks with the real constraints — 100.0m budget, 2/5/5/3, three per club,
+prices from `player_gw_hist.value`, half-profit selling, free transfers banking
+to 5 — and scores what the tool would have told you, using FPL's autosub rules.
+
+| | model | last-3 | delta | 95% CI | P |
+|---|---|---|---|---|---|
+| selection only, no transfers | 48.35 | 44.65 | **+3.70** | [+1.71, +5.76] | 1.000 |
+| with transfers (threshold +1.5) | **55.04** | 51.43 | **+3.61** | [+1.03, +6.17] | 0.997 |
+
+Three seasons, three rows: +2.89, +2.14, +5.80. Against a hindsight ceiling of
+151.6/GW the tool leaves 64% on the table, which is what you would expect — the
+ceiling knows every haul in advance and ignores budget.
+
+The replay earned its keep immediately by finding that the transfer threshold
+the tool had been using (`+0.5` projected XI points) was too eager. Measured
+pts/GW by threshold: `0.0 → 54.57`, `0.5 → 54.24`, `1.0 → 54.98`,
+`1.5 → 55.04`, `2.0 → 54.42`, `3.0 → 52.38`. It now defaults to 1.5; the old
+value cost about 0.8 pts/GW, roughly 30 over a season.
+
+Both rows assume every player is available, because injury and team news cannot
+be reconstructed. Absolute points are an upper bound; the deltas are the
+useful part. Note that the replay sets the model's own XI every week — it never
+bench a player it rates — so `./weekly lineup` is what makes the +3.61
+achievable in your actual team rather than only in the replay.
+
+See `research/FINDINGS.md`.
 
 ## Tests
 
 ```bash
-./test                          # 23 tests, stdlib unittest, no network
+./test                          # 99 tests, stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```
