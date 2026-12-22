@@ -18,7 +18,7 @@ No leakage: for a target gameweek t the model sees
     team ratings      fixtures    WHERE event < t AND finished = 1
     this week's games fixtures    WHERE event = t   (fixtures are known in advance)
 
-It reuses the live projection formula (fernandes_2for1.project_with) rather
+It reuses the live projection formula (projection.project_with) rather
 than re-implementing it, so the backtest measures the model you actually use.
 
 Baselines: last-3-gameweek mean points, and season points-per-game. Both are
@@ -42,7 +42,7 @@ ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
 sys.path.insert(0, HERE)
 
-import fernandes_2for1 as F  # noqa: E402
+import projection as F  # noqa: E402
 import squad as S  # noqa: E402
 from odds_vs_fdr import Ratings  # noqa: E402
 
@@ -134,11 +134,15 @@ def snapshot_before(con, gw):
         hist.setdefault(eid, []).append(pts)
     form = {eid: mean(v[-5:]) for eid, v in hist.items()}
 
+    club = F.gw_club(con)
     rows = con.execute(
-        "SELECT p.element_id, e.team_id, e.element_type, "
+        # the club at the time (latest gameweek before t), not today's
+        f"SELECT p.element_id, COALESCE((SELECT {club} FROM player_gw p "
+        "  WHERE p.element_id = e.id AND p.gw < ? ORDER BY p.gw DESC LIMIT 1), "
+        "  e.team_id), e.element_type, "
         "       COALESCE(SUM(p.total_points), 0), COALESCE(SUM(p.minutes), 0) "
         "FROM player_gw p JOIN elements e ON e.id = p.element_id "
-        "WHERE p.gw < ? GROUP BY p.element_id", (gw,)).fetchall()
+        "WHERE p.gw < ? GROUP BY p.element_id", (gw, gw)).fetchall()
     return [{"id": i, "team": t, "element_type": pos, "total_points": pts,
              "minutes": mins, "status": "a", "chance_of_playing_next_round": None,
              "form": form.get(i, 0.0)}
@@ -170,25 +174,41 @@ def last3_before(con, gw):
     return {eid: mean(v) for eid, v in out.items()}
 
 
-def ratings_before(con, short, gw):
-    """Maher-style ratings fitted on finished matches before ``gw`` only."""
-    rat = Ratings()
-    for h, a, hs, as_ in con.execute(
-            "SELECT team_h, team_a, team_h_score, team_a_score FROM fixtures "
+def ratings_before(con, short, gw, xg=None, half_life=None):
+    """Maher-style ratings fitted on finished matches before ``gw`` only.
+
+    Fitted on expected goals when the database has them, so this backtest
+    grades the same model the live path runs. ``xg`` maps fixture id to
+    (xg_home, xg_away); fixtures without an entry fall back to goals.
+
+    ``half_life`` expires older matches within the season (see
+    ``odds_vs_fdr.Ratings``); ``None`` uses the shipped default and ``0``
+    disables decay for comparison.
+    """
+    rat = Ratings() if half_life is None else Ratings(half_life=half_life)
+    if xg is None:
+        xg = F.team_xg_by_fixture(con) if F.USE_XG else {}
+    for fid, h, a, hs, as_ in con.execute(
+            "SELECT id, team_h, team_a, team_h_score, team_a_score FROM fixtures "
             "WHERE finished = 1 AND event < ? ORDER BY event, id", (gw,)):
-        if h in short and a in short:
-            rat.update(short[h], short[a], int(hs), int(as_))
+        if h not in short or a not in short:
+            continue
+        gh, ga = float(hs), float(as_)
+        pair = xg.get(fid) if xg else None
+        if pair is not None:
+            gh, ga = pair
+        rat.update(short[h], short[a], gh, ga)
     return rat
 
 
 # ------------------------------------------------------------------- one replay
-def replay(con, fixtures, short, gw):
+def replay(con, fixtures, short, gw, xg=None):
     elements = snapshot_before(con, gw)
     games = team_games_before(con, gw)
     if sum(1 for e in elements if e["minutes"] > 0) < 50:
         return None
 
-    rat = ratings_before(con, short, gw)
+    rat = ratings_before(con, short, gw, xg=xg)
     proj, *_ = F.project_with(rat, short, elements, fixtures, gw, team_games=games)
 
     act = actuals(con, gw)
@@ -324,8 +344,11 @@ def main():
     targets = [g for g in gws if start <= g <= end]
 
     all_rows, per_gw = [], {}
+    xg = F.team_xg_by_fixture(con) if F.USE_XG else {}
+    if xg:
+        print(f"ratings fitted on xG for {len(xg)} finished fixtures")
     for gw in targets:
-        rows = replay(con, fixtures, short, gw)
+        rows = replay(con, fixtures, short, gw, xg=xg)
         if rows is None:
             print(f"  GW{gw}: not enough history, skipped", file=sys.stderr)
             continue

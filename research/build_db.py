@@ -40,6 +40,39 @@ ODDS_SEASONS = ["2122", "2223", "2324", "2425", "2526", "2627"]
 ODDS_BASE = "https://www.football-data.co.uk/mmz4281"
 
 
+
+def gameweek_clubs(rows, sides, now_club):
+    """{(element_id, gw): club} for each player-gameweek with a fixture.
+
+    ``rows`` is [(element_id, gw, [fixture_id, ...])] from the live payloads'
+    ``explain`` blocks, ``sides`` {fixture_id: (home, away)}, ``now_club``
+    {element_id: club today}. The live endpoint names the fixture but not the
+    player's side. A player's club is in every one of his fixtures and his
+    opponent changes each week, so each candidate side is scored by how often
+    it recurs in his other gameweeks, nearer ones counting more (1/distance).
+    That follows a January mover across the switch, including a game against
+    his future club. Ties go to the club today.
+    """
+    by_el = {}
+    for el, gw, fids in rows:
+        opts = [set(sides[f]) for f in fids if f in sides]
+        if opts:
+            by_el.setdefault(el, []).append((gw, set.intersection(*opts),
+                                             set.union(*opts)))
+    out = {}
+    for el, games in by_el.items():
+        for gw, common, _ in games:
+            if len(common) == 1:
+                out[(el, gw)] = next(iter(common))
+                continue
+            def support(club):
+                return sum(1.0 / abs(g - gw) for g, _, seen in games
+                           if g != gw and club in seen)
+            out[(el, gw)] = max(sorted(common), key=lambda c: (
+                support(c), c == now_club.get(el)))
+    return out
+
+
 def get(path, cache_name=None, ttl=3600):
     """Fetch an API path, caching to ``research/cache/<cache_name>`` for ``ttl``.
 
@@ -145,6 +178,8 @@ CREATE TABLE player_gw (
     yellow_cards INTEGER, red_cards INTEGER, own_goals INTEGER,
     penalties_missed INTEGER, penalties_saved INTEGER,
     in_dreamteam INTEGER,
+    team_id INTEGER,  -- club this gameweek (from the live explain block),
+                      -- not elements.team_id, which is the club today
     PRIMARY KEY (element_id, gw)
 );
 
@@ -327,7 +362,9 @@ def build(verbose=True):
     done = [e["id"] for e in boot["events"] if e["finished"]]
     cur_gw = next((e["id"] for e in boot["events"] if e["is_current"]), None)
     gws = done + ([cur_gw] if cur_gw and cur_gw not in done else [])
-    pgw = 0
+    sides = {f["id"]: (f["team_h"], f["team_a"]) for f in fixtures}
+    now_club = {e["id"]: e["team"] for e in boot["elements"]}
+    pending, pgw = [], 0
     for gw in gws:
         if verbose:
             print(f"  gw{gw:<3}", end="", flush=True)
@@ -349,10 +386,15 @@ def build(verbose=True):
                 s.get("tackles"), s.get("clearances_blocks_interceptions"),
                 s.get("yellow_cards"), s.get("red_cards"), s.get("own_goals"),
                 s.get("penalties_missed"), s.get("penalties_saved"),
-                int(bool(s.get("in_dreamteam")))))
+                int(bool(s.get("in_dreamteam"))), None))
+            pending.append((el["id"], gw,
+                            [x.get("fixture") for x in el.get("explain") or []]))
         cur.executemany(
-            f"INSERT OR REPLACE INTO player_gw VALUES ({','.join('?' * 30)})", batch)
+            f"INSERT OR REPLACE INTO player_gw VALUES ({','.join('?' * 31)})", batch)
         pgw += len(batch)
+    cur.executemany("UPDATE player_gw SET team_id = ? WHERE element_id = ? AND gw = ?",
+                    [(club, el, gw) for (el, gw), club in
+                     gameweek_clubs(pending, sides, now_club).items()])
     if verbose:
         print()
 
@@ -384,7 +426,7 @@ def build(verbose=True):
                 mrows += 1
 
     # ---- fixture + player projections (the same model the optimiser uses)
-    from fernandes_2for1 import project as _project
+    from projection import project as _project
     upcoming = [e["id"] for e in boot["events"] if not e["finished"]]
     n_proj = 0
     for gw in upcoming[:8]:

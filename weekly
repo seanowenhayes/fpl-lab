@@ -7,8 +7,11 @@
 #   ./weekly status       how fresh is the snapshot
 #   ./weekly data         rebuild fpl.db (then query it with ./sql)
 #   ./weekly backtest     is the projection engine any good? (walk-forward)
+#   ./weekly replay       score the decisions, not the forecasts (points/GW)
+#   ./weekly ds [args]    decision-support model (add --backtest to score it)
+#   ./weekly plan [args]  multi-gameweek transfer plan (banking, hits)
 #   ./weekly test         run the test suite
-#   ./weekly team|transfers|chips|bench|wildcard    one section only
+#   ./weekly team|lineup|transfers|chips|bench|wildcard  one section only
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,11 +22,17 @@ case "${1:-}" in
   status)          python3 research/refresh_state.py --status ;;
   data)            python3 research/build_db.py ;;
   backtest)        python3 research/backtest.py ;;
+  replay)          shift || true
+                   python3 research/decision_replay.py "$@" ;;
+  plan)            shift || true
+                   python3 research/planner.py "$@" ;;
+  ds)              shift || true
+                   python3 research/ds_model.py "$@" ;;
   test)            python3 -m unittest discover -s tests ;;
-  team|transfers|chips|bench|wildcard)
+  team|lineup|transfers|chips|bench|wildcard)
                    python3 research/week.py --only "$1" ;;
   "")              python3 research/week.py ;;
   -h|--help|help)
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)               echo "unknown command: $1" >&2; exit 1 ;;
 esac

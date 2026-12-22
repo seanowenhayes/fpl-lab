@@ -5,3 +5,4 @@ research/cache/
 fpl.db
 
 .DS_Store
+/cache/
