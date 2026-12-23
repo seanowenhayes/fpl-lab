@@ -249,6 +249,125 @@ class TestTeamPages(World):
         self.assertNotIn(4, got)
 
 
+class TestPlayersPage(World):
+    """Against a small archive: player 5 is code 1005, and another player had id 5."""
+
+    def setUp(self):
+        super().setUp()
+        con = sqlite3.connect(self.path("fpl.db"))
+        con.executescript("""
+            CREATE TABLE elements (id INTEGER, code INTEGER);
+            CREATE TABLE player_proj (element_id INTEGER, event INTEGER, proj REAL);
+            CREATE TABLE player_gw (element_id, gw, team_id, minutes, total_points,
+                goals_scored, assists, expected_goals, expected_assists, bonus,
+                clean_sheets);
+            CREATE TABLE player_gw_hist (season, element_code, team, minutes, starts,
+                total_points, goals_scored, assists, expected_goals, expected_assists);
+            INSERT INTO teams VALUES (1);
+            INSERT INTO elements VALUES (5, 1005), (6, 1006);
+            INSERT INTO player_gw VALUES (5, 1, 5, 90, 6, 1, 0, 0.4, 0.1, 0, 0),
+                                         (5, 2, 5, 45, 1, 0, 0, NULL, NULL, 0, 0);
+            INSERT INTO player_gw_hist VALUES
+                ('2021-22', 1005, 'OLD', 90, NULL, 2, 0, 0, NULL, NULL),
+                ('2025-26', 1005, 'NEW', 90, 1, 9, 1, 0, 0.5, 0.2),
+                ('2025-26', 1005, 'NEW', 0, 0, 0, 0, 0, 0.0, 0.0),
+                ('2025-26', 5, 'BAD', 90, 1, 99, 9, 9, 9.0, 9.0),
+                ('2026-27', 1005, 'NEW', 90, 1, 50, 5, 5, 5.0, 5.0);""")
+        for g in (11, 12):
+            proj = P.project(self.boot, self.fixtures, g)[0]
+            con.executemany("INSERT INTO player_proj VALUES (?, ?, ?)",
+                            [(i, g, p) for i, p in proj.items() if p > 0])
+        con.commit()
+        con.close()
+
+    def journal(self):
+        con = PL.J.connect(self.path("journal.db"))
+        for ts, proj in (("2026-12-09T09:00:00.0Z", {11: {5: 3.0}}),
+                         ("2026-12-10T09:00:00.0Z", {11: {6: 2.0}}),
+                         ("2026-12-10T10:00:00.0Z", {12: {5: 2.0}})):
+            PL.J.record_state(con, self.boot, proj, ts=ts)
+        con.close()
+
+    def chart(self, at, kind):
+        specs = [json.loads(c.proto.spec) for c in at.get("plotly_chart")]
+        return next(s for s in specs if s["data"][0]["type"] == kind)
+
+    def open(self, player):
+        at = self.run_app("players")
+        at.selectbox(key="player").select(player).run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        return at
+
+    def test_the_waterfall_adds_up_to_the_stored_projection(self):
+        bars = self.chart(self.open(5), "waterfall")["data"][0]
+        *deltas, total = [float(t) for t in bars["text"]]
+        stored = data.stored_projection(5, 11)
+        self.assertAlmostEqual(total, stored, places=2)
+        self.assertAlmostEqual(sum(deltas), stored, delta=0.005 * len(deltas) + 0.005)
+        self.assertEqual(bars["measure"][-1], "total")
+        self.assertIn(f"C{11 + (4 + 11) % 10:02d} (H)", bars["x"])
+
+    def test_a_double_shows_both_games_and_a_blank_says_so(self):
+        now = [f for f in self.fixtures if f["event"] == 11]
+        now[4]["event"] = 12                      # club 5 blanks in GW11, doubles in GW12
+        at = self.open(5)
+        self.assertTrue(any("No game in GW11" in i.value for i in at.info))
+        at.segmented_control(key="when").set_value(12).run()
+        self.assertFalse(at.exception)
+        steps = self.chart(at, "waterfall")["data"][0]["x"]
+        self.assertEqual(len([s for s in steps if s.endswith(("(H)", "(A)"))]), 2)
+
+    def test_two_games_against_one_club_keep_separate_bars(self):
+        extra = dict(next(f for f in self.fixtures
+                          if f["event"] == 11 and f["team_h"] == 5), id=999)
+        self.fixtures.append(extra)
+        x = self.chart(self.open(5), "waterfall")["data"][0]["x"]
+        self.assertEqual(len(set(x)), len(x))
+
+    def test_past_seasons_follow_the_player_not_the_id(self):
+        got = data.past_seasons(5)
+        self.assertEqual(got["season"].tolist(), ["2021-22", "2025-26"])
+        self.assertEqual(got["points"].tolist(), [2, 9])
+        self.assertEqual(got["games"].tolist(), [1, 1])
+        self.assertTrue(got["xg"].isna()[0])
+        self.open(5)
+
+    def test_history_comes_from_the_journal(self):
+        self.journal()
+        got = data.recorded(5, 11)
+        self.assertEqual(got["price"].tolist(), [5.0, 5.0, 5.0])
+        self.assertEqual(got["proj"].tolist()[:2], [3.0, 0.0])
+        self.assertTrue(got["proj"].isna()[2], "that record did not cover GW11")
+        before = data.coverage(data.JOURNAL_DB)["rows"].tolist()
+        self.open(5)
+        self.assertEqual(data.coverage(data.JOURNAL_DB)["rows"].tolist(), before)
+
+    def test_filters_narrow_the_list_and_keep_the_player_open(self):
+        at = self.open(5)
+        at.pills(key="pos").set_value(["GKP"]).run()
+        self.assertTrue(any(c.value.startswith("3 players") for c in at.caption))
+        self.assertEqual(at.selectbox(key="player").value, 5)
+        at.toggle(key="only").set_value(True).run()
+        self.assertTrue(any(c.value.startswith("2 players") for c in at.caption))
+        at.multiselect(key="clubs").set_value(["C16"]).run()
+        self.assertFalse(at.exception)
+        self.assertTrue(any("No player matches" in i.value for i in at.info))
+
+    def test_the_address_opens_a_player(self):
+        at = AppTest.from_file(APP, default_timeout=30).run()
+        at.switch_page("views/players.py")
+        at.query_params["player"] = "7"
+        at.run()
+        self.assertEqual(at.selectbox(key="player").value, 7)
+
+    def test_missing_tables_and_snapshot_are_messages(self):
+        os.remove(self.path("fpl.db"))
+        os.remove(self.snap)
+        at = self.run_app("players")
+        self.assertTrue(any("does not exist" in w.value for w in at.warning))
+        self.chart(at, "waterfall")               # the projection still draws
+
+
 class TestReadOnly(World):
     def test_a_page_cannot_write_to_the_journal(self):
         with self.assertRaises(Exception) as got:
