@@ -899,3 +899,60 @@ the noise of these replays (no paired interval was run). It stays because the ol
 numbers were wrong, not because it scores more. The planner's lead over the
 one-week rule shrinks from +1.76 to +0.94, CI [-0.45, +2.37], P=0.91, so that lead
 is **no longer conclusive**. Other replay figures in earlier sections were not rerun.
+
+# A hybrid of the two models, on trial (2026-12-24)
+
+`research/hybrid.py`; `research/hybrid_hist.py --policy planner` reproduces the
+main tables.
+
+## ds_model, looked at again
+
+Two faults in how it was graded:
+
+* It paid for defensive contributions in every season. FPL introduced them in
+  2025-26 (`ds_model.DC_FROM`). Without them its one-week replay on the tuning
+  seasons falls from 53.91 to 51.67 points per gameweek, against 57.22 shipped.
+* `ds_hist.py` crashed before printing its decision replay.
+
+It is better calibrated at the top: over 105 gameweeks its ten highest projections
+averaged 5.04 and scored 4.94, against 5.67 and 5.12 for the shipped model. That
+did not make its picks better. Under the planner it scored 57.89 on 2025-26
+against 55.34 shipped, +2.55, CI [-0.94, +5.67].
+
+## The hybrid
+
+Average ds_model and the shipped projection without form, scale ds_model's half
+by the last five gameweeks of minutes, then blend in form at 0.2. About a dozen
+variants were compared on 2023-24 and 2024-25. This one was then run once on
+2025-26.
+
+| | RMSE | rho | top-10 | captain |
+|---|---|---|---|---|
+| shipped | 2.456 | 0.567 | 5.12 | 7.02 |
+| hybrid | **2.429** | **0.583** | 5.17 | 6.95 |
+
+MSE -0.131, CI [-0.144, -0.117]. Top-10 +0.05, CI [-0.10, +0.21]: level. Players
+projected at 6 to 8 miss by -0.13, against -1.01 for the shipped model.
+
+Points per gameweek with the planner, five squads a season:
+
+| | all | tuning seasons | 2025-26 holdout |
+|---|---|---|---|
+| shipped | 57.26 | 58.22 | 55.34 |
+| hybrid | **58.96** | **59.75** | **57.40** |
+| difference | +1.70 [+0.31, +3.07] | +1.52 [-0.24, +3.25] | +2.06 [-0.16, +4.25] |
+
+Under the one-week rule the two are level (+0.03 tuning, +0.21 holdout).
+
+**Verdict: on trial.** The holdout agrees with the tuning seasons, but its
+interval includes zero. The interval over all seasons does not, but it includes
+the seasons the hybrid was picked on, and every interval here is a little too
+narrow. Replays also assume everyone is fit, so recent minutes may be standing in
+for injury news the live model already has.
+
+2025-26 is spent for this model. The next fair test is live: `./weekly data`
+records both models in `journal.db`, and the Model lab scores them on the last
+record before each deadline.
+
+Recent minutes also cut the shipped model's RMSE (2.430 to 2.410 on the tuning
+seasons) without improving its replays.

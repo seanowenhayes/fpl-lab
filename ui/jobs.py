@@ -146,6 +146,11 @@ COMMANDS = {
                       Switch("chips", "Include chips", "--chips"),
                       Switch("catch_up", "Catch-up mode", "--catch-up",
                              "Favours players with a higher ceiling."))),
+    "hybrid": Command("Hybrid model", EXPLORE, "The two models combined, on trial. It is "
+                      "not the verdict.", ("hybrid",), (
+                          Choice("mode", "Mode", (("Top players", ()),
+                                                  ("Backtest", ("--backtest",))),
+                                 "Backtest scores it on this season."),)),
     "review": Command("Review", CHECK, "The advice against your picks and the actual "
                       "points. Saves your public picks to journal.db.", ("review",), (
                           Switch("all", "Every gameweek", "--all",

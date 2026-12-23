@@ -9,6 +9,7 @@
 #   ./weekly backtest     is the projection engine any good? (walk-forward)
 #   ./weekly replay       score the decisions, not the forecasts (points/GW)
 #   ./weekly ds [args]    decision-support model (add --backtest to score it)
+#   ./weekly hybrid [args] the hybrid model, on trial (add --backtest to score it)
 #   ./weekly review [gw]  advice vs your picks vs actual (--all for the total)
 #   ./weekly plan [args]  the transfer verdict with other settings
 #   ./weekly moves [args] every 1- and 2-transfer alternative, priced
@@ -37,6 +38,8 @@ case "${1:-}" in
                    python3 research/transfers.py "$@" ;;
   ds)              shift || true
                    python3 research/ds_model.py "$@" ;;
+  hybrid)          shift || true
+                   python3 research/hybrid.py "$@" ;;
   ui)              shift || true
                    # Streamlit, plus the receiver for the Chrome extension
                    python3 -m ui.receiver "$@" ;;
@@ -45,6 +48,6 @@ case "${1:-}" in
                    python3 research/week.py --only "$1" ;;
   "")              python3 research/week.py ;;
   -h|--help|help)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)               echo "unknown command: $1" >&2; exit 1 ;;
 esac

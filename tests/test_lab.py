@@ -17,9 +17,11 @@ import test_ui as U  # noqa: E402
 import backtest as BT  # noqa: E402
 import decision_replay as D  # noqa: E402
 import ds_model as DS  # noqa: E402
+import hybrid as HY  # noqa: E402
 from ui import charts, data, jobs  # noqa: E402
 
 REPLAYS, SECOND = "Decision replays", "Second model (not the verdict)"
+HYBRID = "Hybrid model (on trial)"
 
 
 def week(gw, shift=0.0):
@@ -97,7 +99,8 @@ class TestModelLab(U.World):
         for target, name, value in (
                 (D, "SAVED", self.saved),
                 (BT, "walk_forward", lambda con: {"rows": self.rows, "skipped": [], "xg": 0}),
-                (DS, "walk_forward", lambda con: {"rows": self.other, "skipped": {}})):
+                (DS, "walk_forward", lambda con: {"rows": self.other, "skipped": {}}),
+                (HY, "walk_forward", lambda con: {"rows": self.other, "skipped": []})):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
@@ -151,6 +154,18 @@ class TestModelLab(U.World):
     def test_the_second_model_without_history_is_a_message(self):
         with mock.patch.object(DS, "walk_forward", side_effect=RuntimeError("no history")):
             self.assertIn("no history", self.said(self.open(SECOND)))
+
+    def test_the_hybrid_is_marked_and_shows_its_record(self):
+        at = self.open(HYBRID)
+        said = self.said(at)
+        self.assertIn("On trial, not the verdict", said)
+        self.assertIn("Nothing to compare yet", said)
+        side = {"rmse": 2.0, "top10": 4.0, "best": 6}
+        with mock.patch.object(data, "hybrid_record", return_value=[
+                {"gw": 17, "n": 300, "shipped": side, "trial": {**side, "top10": 5.5}}]):
+            at = self.open(HYBRID)
+        self.assertIn("+1.50 points a player", self.said(at))
+        self.assertEqual(at.dataframe[0].value["Top 10, hybrid"].tolist(), [5.5])
 
     def test_a_saved_replay_opens_without_running_one(self):
         self.save(policy_replay(), "20261222.json")

@@ -177,7 +177,7 @@ def replay_parallel(seasons, min_history, jobs):
     return out
 
 
-def paired_report(cases, ds):
+def paired_report(cases, ds, name="ds_model"):
     """Both models on identical rows: the shipped projection's own case set."""
     ship_all, ds_all, act_all, played, tops, caps = [], [], [], [], {}, {}
     n_cases = 0
@@ -196,38 +196,38 @@ def paired_report(cases, ds):
         ds_all += [r[1] for r in rows]
         act_all += [r[2] for r in rows]
         played += [r[3] for r in rows]
-        for k, name in ((0, "shipped"), (1, "ds_model")):
+        for k, who in ((0, "shipped"), (1, name)):
             top = sorted(rows, key=lambda r: -r[k])[:10]
-            tops.setdefault(name, []).append(B.mean([r[2] for r in top]))
-            caps.setdefault(name, []).append(max(rows, key=lambda r: r[k])[2])
+            tops.setdefault(who, []).append(B.mean([r[2] for r in top]))
+            caps.setdefault(who, []).append(max(rows, key=lambda r: r[k])[2])
 
     print(f"\n{n_cases} gameweeks, {len(act_all)} player-gameweeks, identical rows\n")
     print(f"{'model':<10}{'RMSE':>8}{'MAE':>8}{'MAEpl':>8}{'rho':>7}"
           f"{'rho(pl)':>9}{'top10':>8}{'cap':>7}")
-    for name, pred in (("shipped", ship_all), ("ds_model", ds_all)):
+    for who, pred in (("shipped", ship_all), (name, ds_all)):
         pp = [p for p, f in zip(pred, played) if f]
         ap = [a for a, f in zip(act_all, played) if f]
-        print(f"{name:<10}{B.rmse(pred, act_all):>8.4f}{B.mae(pred, act_all):>8.3f}"
+        print(f"{who:<10}{B.rmse(pred, act_all):>8.4f}{B.mae(pred, act_all):>8.3f}"
               f"{B.mae(pp, ap):>8.3f}{B.spearman(pred, act_all):>7.3f}"
-              f"{B.spearman(pp, ap):>9.3f}{B.mean(tops[name]):>8.2f}"
-              f"{B.mean(caps[name]):>7.2f}")
+              f"{B.spearman(pp, ap):>9.3f}{B.mean(tops[who]):>8.2f}"
+              f"{B.mean(caps[who]):>7.2f}")
 
-    print("\nds_model minus shipped (negative = ds_model better on error):")
+    print(f"\n{name} minus shipped (negative = {name} better on error):")
     for label, f in (("MSE", lambda x: x * x), ("MAE", abs)):
         e_ds = [f(p - a) for p, a in zip(ds_all, act_all)]
         e_sh = [f(p - a) for p, a in zip(ship_all, act_all)]
         d, lo, hi, pw = B.bootstrap_diff(e_ds, e_sh)
         print(f"  {label:<4} {d:+.4f}  95% CI [{lo:+.4f}, {hi:+.4f}]  "
-              f"P(ds better)={pw:.3f}")
-    # per-gameweek decision metrics: positive = ds_model better
+              f"P(better)={pw:.3f}")
+    # per-gameweek decision metrics: positive = the other model better
     for label, key in (("top-10 mean actual", tops), ("captain points", caps)):
-        diffs = [a - b for a, b in zip(key["ds_model"], key["shipped"])]
+        diffs = [a - b for a, b in zip(key[name], key["shipped"])]
         d, lo, hi, pw = B.bootstrap_diff([-x for x in diffs], [0.0] * len(diffs))
         print(f"  {label:<19} {-d:+.3f}  95% CI [{-hi:+.3f}, {-lo:+.3f}]  "
-              f"P(ds better)={pw:.3f}")
+              f"P(better)={pw:.3f}")
 
     print("\nCalibration (actual - projected) by projection bin:")
-    print(f"{'bin':<8}{'shipped':>10}{'ds_model':>10}")
+    print(f"{'bin':<8}{'shipped':>10}{name:>10}")
     edges = [0, 1, 2, 3, 4, 5, 6, 8, 99]
     for lo, hi in zip(edges, edges[1:]):
         cells = []
@@ -275,8 +275,8 @@ def main():
         oracle = R.oracle_and_field(cases)
         print("(the 'model' column is ds_model, the 'last-3' column is the "
               "shipped model)\n")
-        R.report(seasons, dsr, ship, oracle,
-                 holdout=BH.resolve_holdout("auto", seasons))
+        R.report(R.summarise(seasons, dsr, ship, oracle,
+                             BH.resolve_holdout("auto", seasons)))
     return 0
 
 
