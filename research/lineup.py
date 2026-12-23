@@ -29,6 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import journal as J  # noqa: E402
 import squad as S  # noqa: E402
 from projection import get, project_horizon  # noqa: E402
 
@@ -80,8 +81,10 @@ def flag_of(e, proj):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--horizon", type=int, default=4,
-                    help="gameweeks to average projections over (default 4)")
+    ap.add_argument("--horizon", type=int, default=1,
+                    help="gameweeks to average projections over (default 1: the XI "
+                         "is free to change every week, and an average can start "
+                         "someone who is suspended or blank this week)")
     ap.add_argument("--gw", type=int, default=None)
     a = ap.parse_args()
 
@@ -108,6 +111,10 @@ def main():
     if best is None:
         print("your squad cannot field a legal XI", file=sys.stderr)
         return 1
+
+    J.record_advice("lineup", gw, {
+        "xi": [p["id"] for p in best.xi], "bench": [p["id"] for p in best.bench],
+        "captain": best.captain["id"], "vice": best.vice["id"] if best.vice else None})
 
     # ---- your picks, scored the same way the model scores its own
     xi_ids = [p["element"] for p in picks if p["position"] <= 11]

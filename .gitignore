@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 research/cache/
 fpl.db
+journal.db*
 
 .DS_Store
 /cache/

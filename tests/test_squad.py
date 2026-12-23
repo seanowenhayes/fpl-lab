@@ -153,5 +153,22 @@ class TestOptimiser(unittest.TestCase):
         self.assertTrue(S.is_valid_squad(sq, budget=budget))
 
 
+class TestOptimiserAlwaysFindsALegalSquad(unittest.TestCase):
+    def test_stars_first_can_strand_the_cheap_slots(self):
+        """Every cheap player is at club 0, so buying stars first leaves slots
+        that only club 0 can fill, and it has room for three. A legal squad
+        exists (three at 40, twelve at 50 = 720), so it must be found."""
+        players, pid = [], 0
+        for pos, n in S.SQUAD_SHAPE.items():
+            for k in range(n + 3):
+                for cost, proj, club in ((40, 0.1, 0), (50, 1.0, 100 + pid),
+                                         (120, 9.0, 200 + pid)):
+                    pid += 1
+                    players.append({"id": pid, "pos": pos, "club": club,
+                                    "cost": cost, "proj": proj})
+        squad, _ = S.optimise_squad(players, budget=725, iterations=200)
+        self.assertTrue(S.is_valid_squad(squad, 725))
+
+
 if __name__ == "__main__":
     unittest.main()

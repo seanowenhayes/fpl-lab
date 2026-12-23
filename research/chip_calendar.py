@@ -10,8 +10,8 @@ chip window with the ratings model, and scores each week for:
 Two structural facts this dataset forces on us:
   * no blank and no double gameweeks anywhere (all 38 GWs have 10 fixtures),
     so Free Hit has no ceiling to exploit -- it is a fixture upgrade only.
-  * chips come in two sets. The current ones stop at GW19 and do NOT roll over,
-    so an unplayed TC/FH is lost at GW19 rather than saved.
+  * chips come in two sets, GW1-19 and GW20-38 (read from bootstrap `chips`).
+    They do NOT roll over: an unplayed TC/FH is lost when its set ends.
 
 Usage:
     python3 research/chip_calendar.py [--from 8] [--to 19]
@@ -26,6 +26,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import chips as C
 import projection as F
 import squad as S
 from projection import (GK, DEF, MID, FWD, get, project, load_squad,
@@ -52,7 +53,7 @@ def main():
     ap.add_argument("--from", dest="start", type=int, default=None,
                     help="first gameweek (default: the next one)")
     ap.add_argument("--to", dest="end", type=int, default=None,
-                    help="last gameweek (default: 19, when the first chip set expires)")
+                    help="last gameweek (default: when the current chip set expires)")
     a = ap.parse_args()
 
     boot = get("/bootstrap-static/")
@@ -64,21 +65,24 @@ def main():
     if a.start is None:
         a.start = next(e["id"] for e in boot["events"] if e["is_next"])
     if a.end is None:
-        a.end = max(a.start, 19)
+        a.end = C.window_end(boot["chips"], a.start)
 
     entry = json.load(open(os.path.join(os.path.dirname(HERE), ".fpl.json")))["entry_id"]
     squad, bank, purchases, meta = load_squad(entry)
-    budget = sum(el[i]["now_cost"] for i in squad) + bank
+    # what the squad sells for, not what it would cost to buy
+    selling = meta.get("selling") or {}
+    value = sum(selling.get(i) or F.sell_price(el[i]["now_cost"], purchases.get(i))
+                for i in squad)
+    budget = value + bank
 
-    chips = meta.get("chips") or {}
-    live = {k: v for k, v in chips.items()
-            if v == "available" or str(v).startswith("blocked")}
+    chips = C.in_gameweek(meta.get("chips"), boot["chips"], a.start)
+    live = {k: v for k, v in chips.items() if C.held(v)}
     tc_live, fh_live = "3xc" in live, "freehit" in live
     print(f"chip window GW{a.start}-{a.end} | chips available: {sorted(live)}")
     if not (tc_live or fh_live):
         print("  Triple Captain and Free Hit are both used -- nothing to time.")
         return
-    print(f"squad £{sum(el[i]['now_cost'] for i in squad)/10:.1f}m + bank "
+    print(f"squad £{value / 10:.1f}m (selling) + bank "
           f"£{bank/10:.1f}m = £{budget/10:.1f}m FH budget\n")
 
     rows = []

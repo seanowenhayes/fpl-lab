@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import chips as C  # noqa: E402
 import squad as S  # noqa: E402
 import projection as F  # noqa: E402
 from projection import get, load_squad, project_horizon, sell_price  # noqa: E402
@@ -146,7 +147,11 @@ def main():
               f"({gain:.2f} pts on the single gameweek, before hits).")
         print("  a Wildcard keeps that edge; a Free Hit rents it for one GW.")
 
-    if gain < 0.25:
+    chip = C.in_gameweek(meta.get("chips"), boot["chips"], gw).get("wildcard")
+    if chip and not C.held(chip):
+        print(f"\nVERDICT: no Wildcard to play ({chip}). Read this as where the "
+              "squad could head.")
+    elif gain < 0.25:
         print("\nVERDICT: your squad is already close to optimal on this "
               "projection -- save the chip.")
     elif gain < 1.0:
