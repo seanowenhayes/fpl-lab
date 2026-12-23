@@ -34,7 +34,10 @@ Overview shows the deadline, your account, the model's XI and captain, and the
 transfer verdict. My team compares your picks with that XI and projects your
 players and your team score over five gameweeks. Players plots everyone's price against projection.
 Pick one to see how the projection was reached, step by step, with this season,
-past seasons, and price and projection history. The Tasks page runs
+past seasons, and price and projection history. Fixtures shows every club's next
+eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, rates
+each club's attack and defence, and opens one club with its xG so far and a link
+to its players. The Tasks page runs
 these commands in the background, one at a time, with live output and a history.
 A job keeps running if you close the page or stop the dashboard. Status shows
 the season, your squad and the databases.

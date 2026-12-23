@@ -150,6 +150,68 @@ def explain(gw):
     return P.project(bootstrap(), fixtures(), gw, trace=trace)[0], trace
 
 
+def forecast(gws):
+    """{gameweek: {team id: its forecast}} from the model's team ratings.
+
+    A forecast has the ``goals``, ``against`` and ``cs`` (clean-sheet chance)
+    that `team_fixture_proj` stores, and ``games``, one entry per match. A team
+    with no game that week is not in it."""
+    rat, short = P.build_ratings(bootstrap(), fixtures())
+    out = {}
+    for gw in gws:
+        rows = P.fixture_forecast(rat, short, fixtures(), gw)
+        out[gw] = {t: {"goals": f, "against": a, "cs": cs, "games": []}
+                   for t, (f, a, cs) in P.team_totals(rows).items()}
+        fdr = {}
+        for f in fixtures():
+            if f["event"] == gw:
+                fdr.setdefault((f["team_h"], f["team_a"], True), []).append(
+                    f["team_h_difficulty"])
+                fdr.setdefault((f["team_a"], f["team_h"], False), []).append(
+                    f["team_a_difficulty"])
+        for team, opp, home, goals, against, cs in rows:
+            out[gw][team]["games"].append({
+                "opponent": opp, "home": home, "goals": goals, "against": against,
+                "cs": cs, "fdr": fdr[team, opp, home].pop(0)})
+    return out
+
+
+def stored_forecast(gw):
+    """`team_fixture_proj` for one gameweek, from the last rebuild."""
+    return query("SELECT team_id, lambda_for, lambda_against, p_clean_sheet "
+                 "FROM team_fixture_proj WHERE event = ?", (gw,))
+
+
+def team_strengths():
+    """{team id: (attack, defence)}, where 1 is the league average."""
+    rat, short = P.build_ratings(bootstrap(), fixtures())
+    return {t: rat.strengths(name) for t, name in short.items()}
+
+
+def results(team):
+    """A team's finished matches in order, with the xG its ratings are fitted on.
+
+    FPL adds a double gameweek's two matches together, so those have no xG."""
+    query("SELECT 1 FROM player_gw LIMIT 1")      # says so if there is no xG to read
+    con = sqlite3.connect(f"file:{FPL_DB}?mode=ro", uri=True, timeout=5)
+    try:
+        xg = P.team_xg_by_fixture(con)
+    finally:
+        con.close()
+    out = []
+    for f in sorted(fixtures(), key=lambda f: f["kickoff_time"] or ""):
+        if not f["finished"] or team not in (f["team_h"], f["team_a"]):
+            continue
+        home = f["team_h"] == team
+        turn = 1 if home else -1                  # home side first, or this team first
+        scored, conceded = (f["team_h_score"], f["team_a_score"])[::turn]
+        xg_for, xg_against = xg.get(f["id"], (None, None))[::turn]
+        out.append({"gw": f["event"], "opponent": f["team_a"] if home else f["team_h"],
+                    "home": home, "scored": scored, "conceded": conceded,
+                    "xg": xg_for, "xg_against": xg_against})
+    return out
+
+
 def my_ids():
     """Your fifteen, or an empty set when there is no snapshot."""
     try:
