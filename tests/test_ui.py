@@ -17,11 +17,15 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "research")]
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+import barry_upgrade as B  # noqa: E402
+import chip_calendar as CC  # noqa: E402
 import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
+import transfers as T  # noqa: E402
 import week as W  # noqa: E402
+import wildcard as WC  # noqa: E402
 from ui import charts, data, jobs, parts  # noqa: E402
 
 for _name in ("streamlit.runtime.caching.cache_data_api",
@@ -213,6 +217,7 @@ class TestTeamPages(World):
                 mock.patch.object(PL.J, "connect") as connect:
             self.run_app()
             self.run_app("team")
+            self.run_app("transfers")
         connect.assert_not_called()
         self.assertEqual(data.coverage(data.JOURNAL_DB)["rows"].tolist(), [0])
 
@@ -232,7 +237,7 @@ class TestTeamPages(World):
         """The solver may only finish once the rest of the page has been drawn."""
         drawn, waited, show = threading.Event(), [], charts.show
 
-        def solve(case):
+        def solve(case, **kw):
             waited.append(drawn.wait(10))
 
         def showing(*args, **kw):
@@ -491,6 +496,157 @@ class TestFixturesPage(World):
         data.refresh()
         at = self.run_app("fixtures")
         self.assertTrue(any("season is over" in w.value for w in at.warning))
+
+
+class TestTransfersPage(World):
+    """Against the functions the commands print from, with the same settings."""
+
+    def setUp(self):
+        super().setUp()
+        # three upgrades worth making, so that there is something to rank
+        for i, points in ((17, 150), (18, 140), (19, 160)):
+            self.boot["elements"][i - 1]["total_points"] = points
+        self.name = PL.namer(self.boot)
+
+    def state(self):
+        return P.load_squad(None)
+
+    def open(self, section=None):
+        at = AppTest.from_file(APP, default_timeout=30).run()
+        at.switch_page("views/transfers.py")
+        if section:
+            at.session_state["section"] = section
+        at.run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        return at
+
+    def table(self, at, column):
+        return next(d.value for d in at.dataframe if column in d.value)
+
+    def said(self, at):
+        return " ".join(e.value for kind in (at.markdown, at.caption, at.info, at.warning)
+                        for e in kind)
+
+    def test_the_verdict_and_plan_match_the_command(self):
+        at = self.open()
+        case = PL.prepare(self.boot, self.fixtures)
+        plan = PL.solve(case)
+        el = {e["id"]: e for e in self.boot["elements"]}
+        self.assertTrue(plan["weeks"][0]["in"], "the test needs a move to show")
+        self.assertIn(PL.verdict(plan["weeks"][0], case["ft"], 0, self.name, el)[1:],
+                      self.said(at))
+        self.assertIn("Transfer verdict", self.said(at))
+        got = {m.label: m.value for m in at.metric}
+        self.assertEqual((got["Plan"], got["No transfers"]),
+                         (f"{plan['points']:.1f}", f"{plan['hold_points']:.1f}"))
+        weeks = self.table(at, "Captain")
+        self.assertEqual(weeks["Gameweek"].tolist(), case["gws"])
+        self.assertEqual(weeks["Plan"].tolist(), [w["xi_pts"] for w in plan["weeks"]])
+
+    def test_other_settings_are_solved_but_are_not_the_verdict(self):
+        at = self.open()
+        at.segmented_control(key="plan-hits").set_value(2).run()
+        at.segmented_control(key="plan-horizon").set_value(3).run()
+        self.assertFalse(at.exception)
+        plan = PL.solve(PL.prepare(self.boot, self.fixtures, horizon=3), max_hits=2)
+        self.assertEqual({m.label: m.value for m in at.metric}["Plan"],
+                         f"{plan['points']:.1f}")
+        self.assertIn("This is not the verdict", self.said(at))
+        self.assertNotIn("**Transfer verdict**", self.said(at))
+
+    def test_moves_match_the_command(self):
+        at = self.open()
+        at.segmented_control(key="moves-horizon").set_value(2).run()
+        found = T.search(T.prepare(self.boot, self.fixtures, self.state(), horizon=2))
+        tables = [d.value for d in at.dataframe if "Out" in d.value]
+        for shown, options in zip(tables, (found["singles"], found["doubles"])):
+            self.assertTrue(options)
+            self.assertEqual(shown["Gain"].tolist(), [o["gain"] for o in options])
+            self.assertEqual(shown["In"].tolist(),
+                             [" + ".join(self.name(i) for i in o["in"]) for o in options])
+        self.assertEqual(set(tables[1]["Hit"]), {-4}, "one free transfer, two moves")
+
+    def test_chips_match_the_command_and_cover_the_next_set(self):
+        at = self.open("Chip timing")
+        got = CC.calendar(CC.prepare(self.boot, self.fixtures, self.state()))
+        self.assertEqual({m.label: m.value for m in at.metric}["Best week for Free Hit"],
+                         f"GW{got['best_fh']['gw']}")
+        shown = self.table(at, "Free Hit gain")
+        self.assertEqual(shown["Free Hit gain"].tolist(), [r["fh"] for r in got["rows"]])
+        self.assertEqual(shown["Gameweek"].tolist(), list(range(11, 20)))
+        self.assertEqual(data.chip_sets(), [(11, 19), (20, 20)])
+        at.segmented_control(key="chip-set").set_value(20).run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+
+    def test_a_used_free_hit_leaves_nothing_to_time(self):
+        snap = snapshot()
+        snap["chips"][1]["status"] = "played@9"
+        with open(self.snap, "w") as fh:
+            json.dump(snap, fh)
+        self.assertIn("nothing to time", self.said(self.open("Chip timing")))
+
+    def test_the_wildcard_matches_the_command(self):
+        at = self.open("Wildcard squad")
+        found = WC.search(WC.prepare(self.boot, self.fixtures, self.state()))
+        got = {m.label: m.value for m in at.metric}
+        self.assertEqual(got["New squad"], f"{found['xi'].score:.2f}")
+        self.assertEqual(got["Gain per gameweek"], f"{found['gain']:+.2f}")
+        self.assertIn(f"{found['gain'] - found['bench_share']:+.2f}", self.said(at))
+        self.assertIn(f"**In ({len(found['in'])})**", self.said(at))
+
+    def test_upgrades_match_the_command(self):
+        at = self.open("Player upgrades")
+        at.selectbox(key="upgrade").select(3).run()
+        self.assertFalse(at.exception)
+        got = B.scan(self.boot, self.fixtures, self.state(), 3)
+        self.assertTrue(got["rows"])
+        shown = self.table(at, "Repaid")
+        self.assertEqual(shown["Gain"].tolist(), [r[0] for r in got["rows"]])
+
+    def test_a_slow_search_does_not_hold_up_the_verdict(self):
+        """The search may only finish once the plan has been drawn."""
+        drawn, waited, show, search = threading.Event(), [], charts.show, T.search
+
+        def slow(case):
+            waited.append(drawn.wait(10))
+            return search(case)
+
+        def showing(fig, key=None, **kw):
+            show(fig, key=key, **kw)
+            if key == "plan-weeks":
+                drawn.set()
+        with mock.patch.object(T, "search", slow), mock.patch.object(charts, "show", showing):
+            self.open()
+        self.assertEqual(waited, [True])
+
+    def test_searches_are_cached_and_closed_tabs_do_nothing(self):
+        with mock.patch.object(T, "search", wraps=T.search) as search, \
+                mock.patch.object(WC, "search", wraps=WC.search) as wildcard:
+            self.open()
+            self.open()
+        self.assertEqual((search.call_count, wildcard.call_count), (1, 0))
+
+    def test_a_search_leaves_the_model_settings_alone(self):
+        """Another page may be projecting at the same moment."""
+        seen, real = [], P.project
+
+        def watch(*args, **kw):
+            seen.append(P.FORM_BLEND)
+            return real(*args, **kw)
+        with mock.patch.object(P, "project", watch):
+            case = T.prepare(self.boot, self.fixtures, self.state())
+        self.assertEqual(set(seen), {P.FORM_BLEND})
+        self.assertNotEqual(case["proj"], case["proj0"])
+
+    def test_missing_data_is_a_message(self):
+        os.remove(self.snap)
+        for section in (None, "Chip timing", "Wildcard squad", "Player upgrades"):
+            at = self.open(section)
+            self.assertEqual(sum("no snapshot" in w.value for w in at.warning), 2, section)
+        for e in self.boot["events"]:
+            e["is_next"] = False
+        data.refresh()
+        self.assertIn("season is over", self.said(self.open()))
 
 
 class TestReadOnly(World):
