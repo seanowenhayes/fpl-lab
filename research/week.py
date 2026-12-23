@@ -130,7 +130,8 @@ def render_squad(snap):
 def run(title, args):
     print(f"\n{'#' * 78}\n# {title}\n{'#' * 78}")
     sys.stdout.flush()          # keep our banner ahead of the child's output
-    r = subprocess.run([PY, "-u"] + args, cwd=ROOT)
+    r = subprocess.run([PY, "-u"] + args, cwd=ROOT,
+                       env={**os.environ, "FPL_JOURNAL": "1"})   # record the advice
     sys.stdout.flush()
     if r.returncode != 0:
         print(f"  (exited {r.returncode})", file=sys.stderr)

@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import chips as C  # noqa: E402
+import journal as J  # noqa: E402
 import projection as P  # noqa: E402
 from projection import (GK, DEF, MID, FWD, POS_NAME, SQUAD_SHAPE,  # noqa: E402
                         build_ratings, get, load_squad, project_horizon,
@@ -220,6 +221,12 @@ def main():
               f"(vs {gain:+.2f}) -- {share} is last-5-gameweek form.")
         print("  form is the least reliable input here; --form-blend 0 shows the "
               "fixtures-only view.")
+
+    take = bool(ntr) and net_gain >= 0.25 and not (gain0 < 0.25 <= gain) \
+        and (hits == 0 or break_even(hits, gain) < a.horizon / 2)
+    J.record_advice("transfers", gw, {
+        "in": list(ins) if take else [], "out": list(outs) if take else [],
+        "hits": hits if take else 0})
 
     if ntr == 0 or net_gain < 0.25:
         print(f"\nVERDICT: HOLD. best net gain is only {net_gain:+.2f}/GW -- not worth a transfer.")

@@ -446,8 +446,10 @@ def build(verbose=True):
     from projection import project as _project
     upcoming = [e["id"] for e in boot["events"] if not e["finished"]]
     n_proj = 0
+    by_event = {}
     for gw in upcoming[:8]:
         proj, fx, _short, _mcs, _ml, css, lams = _project(boot, fixtures, gw)
+        by_event[gw] = proj
         teams_gw = {}
         for f in fixtures:
             if f["event"] != gw:
@@ -483,6 +485,13 @@ def build(verbose=True):
         account = "no snapshot (./weekly refresh && ./weekly install)"
 
     con.commit()
+
+    # ---- the part no rebuild can bring back (see journal.py)
+    import journal as J
+    jcon = J.connect()
+    J.record_state(jcon, boot, by_event,
+                   json.load(open(SNAPSHOT)) if os.path.exists(SNAPSHOT) else None)
+    jcon.close()
     counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("teams", "elements", "events", "fixtures", "player_gw",
                         "matches", "player_proj", "team_fixture_proj", "my_squad")}

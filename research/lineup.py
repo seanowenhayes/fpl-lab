@@ -29,6 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import journal as J  # noqa: E402
 import squad as S  # noqa: E402
 from projection import get, project_horizon  # noqa: E402
 
@@ -108,6 +109,10 @@ def main():
     if best is None:
         print("your squad cannot field a legal XI", file=sys.stderr)
         return 1
+
+    J.record_advice("lineup", gw, {
+        "xi": [p["id"] for p in best.xi], "bench": [p["id"] for p in best.bench],
+        "captain": best.captain["id"], "vice": best.vice["id"] if best.vice else None})
 
     # ---- your picks, scored the same way the model scores its own
     xi_ids = [p["element"] for p in picks if p["position"] <= 11]
