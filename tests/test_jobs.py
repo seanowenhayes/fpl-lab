@@ -83,7 +83,7 @@ class TestBuild(unittest.TestCase):
                          ["plan", "--horizon", "8", "--max-hits", "1"])
         self.assertEqual(jobs.build("review", {"gw": 17}), ["review", "17"])
         self.assertEqual(jobs.build("replay", {"mode": "Compare every policy"}),
-                         ["replay", "--policy", "all"])
+                         ["replay", "--json", "--policy", "all"])
 
     def test_anything_undeclared_is_refused(self):
         for name, values in (("ui", {}), ("status; rm -rf /", {}),
