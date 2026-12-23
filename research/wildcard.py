@@ -29,9 +29,12 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import chips as C  # noqa: E402
+import planner as PL  # noqa: E402
 import squad as S  # noqa: E402
 import projection as F  # noqa: E402
-from projection import get, load_squad, project_horizon, sell_price  # noqa: E402
+from projection import get, load_squad, project_horizon  # noqa: E402
+
+BENCH_WEIGHT = 0.15         # bench cover is not worthless when choosing a squad
 
 
 def build_pool(boot, proj, pos_of=None):
@@ -51,6 +54,55 @@ def build_pool(boot, proj, pos_of=None):
     ]
 
 
+def prepare(boot, fixtures, state, gw=None, horizon=4):
+    """Everything :func:`search` needs. ``state`` is what `load_squad` returns."""
+    gw = gw or next(e["id"] for e in boot["events"] if e["is_next"])
+    proj, mean_cs, mean_lam = project_horizon(boot, fixtures,
+                                              list(range(gw, gw + horizon)))
+    squad, bank, purchases, meta = state
+    el = F.slim(boot)
+    sell = F.selling_prices(squad, el, purchases, meta)
+    value = sum(sell.values())
+    return {"gw": gw, "horizon": horizon, "proj": proj, "pool": build_pool(boot, proj),
+            "squad": squad, "sell": sell, "value": value, "bank": bank,
+            "budget": value + bank, "mean_cs": mean_cs, "mean_lam": mean_lam,
+            "mine": [{"id": i, "pos": el[i]["element_type"], "proj": proj.get(i, 0.0)}
+                     for i in squad],
+            "chip": C.in_gameweek(meta.get("chips"), boot["chips"], gw).get("wildcard")}
+
+
+def search(case):
+    """The best fifteen for a :func:`prepare` case, or None if none is affordable.
+
+    ``gain`` is per gameweek, XI and captain against XI and captain. The bench
+    counts a little when choosing the squad, but not in either score.
+    """
+    best = PL.best_squad(case["pool"], case["budget"], bench_weight=BENCH_WEIGHT)
+    if not best:
+        return None
+    mine, xi = S.best_xi(case["mine"]), S.best_xi(best)
+    my_score, new = mine.score if mine else 0.0, {p["id"] for p in best}
+    return {"xi": xi, "cost": sum(p["cost"] for p in best), "my_score": my_score,
+            "gain": xi.score - my_score,
+            "out": [i for i in case["squad"] if i not in new],
+            "in": [p["id"] for p in best if p["id"] not in set(case["squad"])]}
+
+
+def verdict(chip, gain):
+    """Whether the Wildcard is worth playing, in one or two sentences."""
+    if chip and not C.held(chip):
+        return (f"no Wildcard to play ({chip}). Read this as where the "
+                "squad could head.")
+    if gain < 0.25:
+        return ("your squad is already close to optimal on this "
+                "projection -- save the chip.")
+    if gain < 1.0:
+        return ("small edge. A free transfer may capture most of it; "
+                "hold the chip unless it expires.")
+    return ("a Wildcard is worth real points on this projection. "
+            "Check the chip expiry in ./weekly status before playing it.")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--horizon", type=int, default=4,
@@ -59,58 +111,33 @@ def main():
     ap.add_argument("--entry", type=int, default=None)
     ap.add_argument("--free-hit", action="store_true",
                     help="also report the Free Hit gain (best XI vs your XI)")
-    ap.add_argument("--iterations", type=int, default=15000)
-    ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
 
     boot = get("/bootstrap-static/")
     fixtures = get("/fixtures/")
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
-    F._IDX = {e["id"]: e["element_type"] for e in boot["elements"]}
-    gw = a.gw or next(e["id"] for e in boot["events"] if e["is_next"])
-
-    horizon = list(range(gw, gw + a.horizon))
-    proj, mean_cs, mean_lam = project_horizon(boot, fixtures, horizon)
-
     entry = a.entry
     if entry is None:
         fp = os.path.join(ROOT, ".fpl.json")
         entry = json.load(open(fp))["entry_id"] if os.path.exists(fp) else 1454612
-    squad_ids, bank, purchases, meta = load_squad(entry)
-    selling = meta.get("selling") or {}
-    sell_of = lambda i: selling.get(i) or sell_price(el[i]["now_cost"], purchases.get(i))
-
-    budget = sum(sell_of(i) for i in squad_ids) + bank
-    pool = build_pool(boot, proj)
-
-    # --- what you already own ------------------------------------------------
-    mine = [{"id": i, "pos": el[i]["element_type"], "proj": proj.get(i, 0.0),
-             "club": el[i]["team"], "cost": el[i]["now_cost"], "name": el[i]["web_name"]}
-            for i in squad_ids]
-    my_xi = S.best_xi(mine)
-    my_cost = sum(sell_of(i) for i in squad_ids)
-
-    # --- the optimised squad -------------------------------------------------
-    best, score = S.optimise_squad(
-        pool, budget=budget, max_per_team=3,
-        bench_weight=0.15,          # bench cover is not worthless
-        iterations=a.iterations, seed=a.seed,
-    )
-    if not best:
+    state = load_squad(entry)
+    squad_ids, bank, _purchases, meta = state
+    case = prepare(boot, fixtures, state, a.gw, a.horizon)
+    gw, proj, budget, sell = case["gw"], case["proj"], case["budget"], case["sell"]
+    found = search(case)
+    if found is None:
         print("could not build a legal squad inside the budget", file=sys.stderr)
         return 1
-    xi = S.best_xi(best, bench_weight=0.15)
-    cost = sum(p["cost"] for p in best)
-    gain = xi.score - (my_xi.score if my_xi else 0.0)
+    xi, cost, gain = found["xi"], found["cost"], found["gain"]
 
     frm = "-".join(str(n) for n in xi.formation)
     print(f"GW{gw}-{gw + a.horizon - 1} avg pts/GW | budget £{budget / 10:.1f}m "
-          f"(squad £{my_cost / 10:.1f}m + bank £{bank / 10:.1f}m)")
-    print(f"fixtures: mean P(CS) {mean_cs:.3f}, mean lambda {mean_lam:.2f} | "
+          f"(squad £{case['value'] / 10:.1f}m + bank £{bank / 10:.1f}m)")
+    print(f"fixtures: mean P(CS) {case['mean_cs']:.3f}, mean lambda {case['mean_lam']:.2f} | "
           f"state: {meta.get('source')}")
 
-    by_id = {p["id"]: p for p in best}
+    by_id = {p["id"]: p for p in xi.xi + xi.bench}
     print(f"\n{'#':<3}{'player':<16}{'tm':<5}{'pos':<5}{'£':>6}{'proj':>7}  role")
     for i, p in enumerate(xi.xi, 1):
         role = "C" if p["id"] == xi.captain["id"] else (
@@ -124,18 +151,17 @@ def main():
 
     print(f"\nsquad £{cost / 10:.1f}m, bank left £{(budget - cost) / 10:.1f}m, "
           f"formation {frm} (legal)")
-    print(f"projected {xi.score:.2f}/GW  vs your squad {my_xi.score if my_xi else 0:.2f}/GW"
+    print(f"projected {xi.score:.2f}/GW  vs your squad {found['my_score']:.2f}/GW"
           f"  ->  {gain:+.2f}/GW over {a.horizon} GWs = {gain * a.horizon:+.1f} pts")
 
     # --- what changes ---------------------------------------------------------
-    out_ids = [i for i in squad_ids if i not in by_id]
-    in_ids = [p["id"] for p in best if p["id"] not in set(squad_ids)]
+    out_ids, in_ids = found["out"], found["in"]
     if out_ids:
         print(f"\n{len(in_ids)} changes if you wildcard:")
         for i in out_ids:
             print(f"  OUT {el[i]['web_name']:<16}{short[el[i]['team']]:<5}"
                   f"{S.POS_NAME[el[i]['element_type']]:<5}"
-                  f"£{sell_of(i) / 10:>5.1f}m  proj {proj.get(i, 0.0):>5.2f}")
+                  f"£{sell[i] / 10:>5.1f}m  proj {proj.get(i, 0.0):>5.2f}")
         for i in in_ids:
             p = by_id[i]
             print(f"  IN  {el[i]['web_name']:<16}{short[p['club']]:<5}"
@@ -147,19 +173,7 @@ def main():
               f"({gain:.2f} pts on the single gameweek, before hits).")
         print("  a Wildcard keeps that edge; a Free Hit rents it for one GW.")
 
-    chip = C.in_gameweek(meta.get("chips"), boot["chips"], gw).get("wildcard")
-    if chip and not C.held(chip):
-        print(f"\nVERDICT: no Wildcard to play ({chip}). Read this as where the "
-              "squad could head.")
-    elif gain < 0.25:
-        print("\nVERDICT: your squad is already close to optimal on this "
-              "projection -- save the chip.")
-    elif gain < 1.0:
-        print("\nVERDICT: small edge. A free transfer may capture most of it; "
-              "hold the chip unless it expires.")
-    else:
-        print("\nVERDICT: a Wildcard is worth real points on this projection. "
-              "Check the chip expiry in ./weekly status before playing it.")
+    print(f"\nVERDICT: {verdict(case['chip'], gain)}")
     return 0
 
 

@@ -8,6 +8,7 @@ import week as W
 from ui import charts, data, parts
 
 TEAM, TASKS, STATUS = "views/team.py", "views/tasks.py", "views/status.py"
+TRANSFERS = "views/transfers.py"
 
 
 def link(page, label):
@@ -30,7 +31,7 @@ def account(tiles):
     with tiles[1]:
         st.metric("Free transfers", s["free_transfers"])
         st.caption("Another costs 4 points" if not s["free_transfers"] else "Ready to use")
-        link(TASKS, "Transfers")
+        link(TRANSFERS, "Transfers")
     with tiles[2]:
         st.metric("Bank", f"£{s['bank'] / 10:.1f}m")
         st.caption(f"Squad value £{s['value'] / 10:.1f}m")
@@ -44,7 +45,7 @@ def account(tiles):
         left = parts.chips_left(s["snapshot"], data.bootstrap(), gw["id"] if gw else 38)
         st.metric("Chips left", len(left))
         st.caption(", ".join(left) or "None in this half of the season")
-        link(STATUS, "Chips")
+        link(TRANSFERS, "Chips")
 
 
 def captain(advice, el):
@@ -92,7 +93,7 @@ def transfers():
         st.caption(f"The plan for GW{case['gws'][0]} to GW{case['gws'][-1]} projects "
                    f"{plan['points']:.1f} points, {gain:+.1f} against making no transfers. "
                    "Only this week's move is advice. The rest is planned again next week.")
-        link(TASKS, "Run the full plan")
+        link(TRANSFERS, "See the plan and alternatives")
     with st.container(border=True):
         parts.section(draw)
 

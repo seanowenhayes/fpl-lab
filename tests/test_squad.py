@@ -1,6 +1,7 @@
 """Squad mechanics and the optimiser (research/squad.py)."""
 from __future__ import annotations
 
+import itertools
 import os
 import random
 import sys
@@ -9,6 +10,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "research"))
 
+import planner as PL  # noqa: E402
 import squad as S  # noqa: E402
 
 
@@ -168,6 +170,49 @@ class TestOptimiserAlwaysFindsALegalSquad(unittest.TestCase):
                                     "cost": cost, "proj": proj})
         squad, _ = S.optimise_squad(players, budget=725, iterations=200)
         self.assertTrue(S.is_valid_squad(squad, 725))
+
+
+class TestBestSquad(unittest.TestCase):
+    """The exact solver behind the Wildcard and Free Hit (planner.best_squad)."""
+
+    def pool(self, seed, sizes, clubs):
+        rng = random.Random(seed)
+        out = []
+        for pos, n in sizes.items():
+            for _ in range(n):
+                out.append(player(len(out) + 1, pos, round(rng.uniform(0.5, 9.0), 2),
+                                  rng.choice([40, 45, 50, 60, 75, 110]),
+                                  rng.randrange(clubs)))
+        return out
+
+    def test_matches_trying_every_squad(self):
+        sizes = {S.GK: 3, S.DEF: 6, S.MID: 6, S.FWD: 4}
+        for seed in range(4):
+            pool = self.pool(seed, sizes, 12)
+            groups = [list(itertools.combinations([p for p in pool if p["pos"] == pos], n))
+                      for pos, n in S.SQUAD_SHAPE.items()]
+            legal = [sq for sq in (sum(g, ()) for g in itertools.product(*groups))
+                     if S.is_valid_squad(sq, 950)]
+            for weight in (0.0, 0.15):
+                got = PL.best_squad(pool, 950, bench_weight=weight)
+                with self.subTest(seed=seed, weight=weight):
+                    self.assertGreater(len(legal), 1, "nothing to choose between")
+                    self.assertTrue(S.is_valid_squad(got, 950))
+                    self.assertAlmostEqual(
+                        S.xi_score(got, bench_weight=weight),
+                        max(S.xi_score(sq, bench_weight=weight) for sq in legal))
+
+    def test_never_loses_to_the_random_search(self):
+        pool = self.pool(5, {S.GK: 30, S.DEF: 90, S.MID: 90, S.FWD: 50}, 20)
+        exact = S.xi_score(PL.best_squad(pool, 1000))
+        for seed in range(3):
+            _, score = S.optimise_squad(pool, 1000, iterations=3000, seed=seed)
+            self.assertGreaterEqual(exact, score - 1e-9)
+
+    def test_no_affordable_squad(self):
+        pool = self.pool(5, {S.GK: 5, S.DEF: 10, S.MID: 10, S.FWD: 8}, 20)
+        self.assertEqual(PL.best_squad(pool, 500), [])
+        self.assertEqual(PL.best_squad([], 1000), [])
 
 
 if __name__ == "__main__":

@@ -37,7 +37,9 @@ Pick one to see how the projection was reached, step by step, with this season,
 past seasons, and price and projection history. Fixtures shows every club's next
 eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, rates
 each club's attack and defence, and opens one club with its xG so far and a link
-to its players. The Tasks page runs
+to its players. Transfers and chips
+shows the transfer verdict with its five-week plan, then the alternatives: other
+moves, chip timing, a wildcard squad and single-player upgrades. The Tasks page runs
 these commands in the background, one at a time, with live output and a history.
 A job keeps running if you close the page or stop the dashboard. Status shows
 the season, your squad and the databases.
@@ -200,9 +202,10 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 - `refresh_state.py` — `--snippet`, `--install`, `--status` for account state.
 - `squad.py` — squad mechanics shared by every tool: the eight legal
   formations, best XI + captain + vice + bench, and a squad optimiser
-  (simulated annealing) for wildcards and transfers.
+  (simulated annealing) that picks the replay's opening squad.
 - `wildcard.py` — the best 15 you could own from scratch inside your budget,
   and what it gains over the squad you have. Prices Wildcard and Free Hit.
+  Solved exactly (`planner.best_squad`), as is the Free Hit in `chip_calendar.py`.
 - `backtest.py` — walk-forward, leak-free grading of the player projection
   against finished gameweeks: RMSE, MAE, Spearman, calibration, captaincy.
 - `backtest_hist.py` — the same, over five complete seasons from

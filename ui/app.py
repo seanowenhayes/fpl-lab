@@ -30,6 +30,8 @@ page = st.navigation([
             icon=":material/person_search:"),
     st.Page(os.path.join(HERE, "views", "fixtures.py"), title="Fixtures",
             icon=":material/calendar_month:"),
+    st.Page(os.path.join(HERE, "views", "transfers.py"), title="Transfers and chips",
+            icon=":material/swap_horiz:"),
     TASKS,
     st.Page(os.path.join(HERE, "views", "status.py"), title="Status",
             icon=":material/monitor_heart:"),

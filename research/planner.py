@@ -36,7 +36,7 @@ import sys
 
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, hstack, identity
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -173,6 +173,57 @@ def plan(players, proj, squad, bank, selling, ft0, horizon, decay=0.9,
                             + pts[ids.index(cap), t]),
         })
     return {"weeks": weeks, "objective": -float(res.fun), "status": res.message}
+
+
+def best_squad(players, budget, max_per_team=3, bench_weight=0.0):
+    """The best legal 15 money can buy, solved exactly: a Wildcard or Free Hit.
+
+    ``players`` are the dicts `squad` describes; ``budget`` is in 0.1m. Maximises
+    the XI plus captain, plus ``bench_weight`` times the bench. Unlike
+    `squad.optimise_squad` there is no random search, so no better squad exists.
+
+    Returns the fifteen dicts, or [] if none is affordable.
+    """
+    players = [p for p in players if p["proj"] > 0]
+    n = len(players)
+    if not n:
+        return []
+    pts = np.array([p["proj"] for p in players], dtype=float)
+    pos = np.array([p["pos"] for p in players])
+    club = np.array([p["club"] for p in players])
+    can_captain = (pos != S.GK) | S.CAPTAIN_GK
+    none, one, eye = np.zeros(n), np.ones(n), identity(n)
+    # three blocks of n: in the squad, in the XI, captain
+    rows, low, high = [], [], []
+
+    def add(x, y, c, lo, hi):
+        rows.append(np.concatenate([x, y, c]))
+        low.append(lo)
+        high.append(hi)
+
+    add([p["cost"] for p in players], none, none, 0, budget)
+    add(none, one, none, 11, 11)
+    add(none, none, one, 1, 1)
+    for p, need in S.SQUAD_SHAPE.items():
+        add(pos == p, none, none, need, need)
+        add(none, pos == p, none, *XI_BOUNDS[p])
+    for cl in np.unique(club):
+        add(club == cl, none, none, 0, max_per_team)
+    res = milp(
+        c=-np.concatenate([bench_weight * pts, (1 - bench_weight) * pts, pts]),
+        integrality=np.ones(3 * n),
+        bounds=Bounds(0, np.concatenate([one, one, can_captain])),
+        constraints=[
+            LinearConstraint(np.array(rows, dtype=float), low, high),
+            # the XI comes from the squad, and the captain from the XI
+            LinearConstraint(hstack([-eye, eye, 0 * eye]), -np.inf, 0),
+            LinearConstraint(hstack([0 * eye, -eye, eye]), -np.inf, 0)],
+        options={"mip_rel_gap": 0})
+    if res.status == 2:                 # infeasible: no legal squad in budget
+        return []
+    if not res.success:
+        raise RuntimeError(f"squad solver stopped early: {res.message}")
+    return [p for p, x in zip(players, res.x[:n]) if x > 0.5]
 
 
 def candidate_pool(elements, proj_mean, squad, per_pos=40):
