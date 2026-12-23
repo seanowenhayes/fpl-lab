@@ -44,10 +44,9 @@ FORMATIONS = (
     (5, 2, 3),
 )
 # What best_xi may pick from. Autosubs and legality checks always use
-# FORMATIONS, which is the rule; selection is narrower. Letting the model pick
-# 5-2-3 cost 0.6 pts/GW in the decision replay (+3.01 vs +3.64, lower in both
-# seasons where it changed anything): a mean-only third forward beat a third
-# midfielder on paper and lost on the pitch. See FINDINGS "5-2-3".
+# FORMATIONS, which is the rule; selection is narrower. Allowing 5-2-3 makes no
+# clear difference in the decision replay (+0.28 pts/GW, inside the noise), so
+# it stays out. See FINDINGS "The replay, corrected".
 SELECT_FORMATIONS = tuple(f for f in FORMATIONS if f != (5, 2, 3))
 
 # Whether the armband may go to a goalkeeper. The mean-only captain can land on
