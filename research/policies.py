@@ -40,20 +40,22 @@ def ahead(case, horizon):
 
 def best_moves(st, proj, accept, limit):
     """Up to ``limit`` single moves, each the best remaining one, while
-    ``accept(gain, is_free)`` says yes."""
+    ``accept(gain, is_free)`` says yes. A player bought and sold again on the way
+    is left out: only the net moves count, as in FPL."""
     from decision_replay import transfer_step
     squad, bank, paid = list(st.squad), st.bank, dict(st.paid)
-    moves = []
     for k in range(limit):
         mv = transfer_step(squad, bank, paid, proj, st.pos_of, st.club_of,
                            st.price_of, 0.0)
         if mv is None or not accept(mv["gain"], k < st.ft):
             break
-        moves.append((mv["out"], mv["in"]))
         squad = [i for i in squad if i != mv["out"]] + [mv["in"]]
         paid.pop(mv["out"], None)
         paid[mv["in"]] = st.price_of[mv["in"]]
         bank = mv["bank"]
+    def by_pos(ids):
+        return sorted(ids, key=lambda i: st.pos_of[i])
+    moves = list(zip(by_pos(set(st.squad) - set(squad)), by_pos(set(squad) - set(st.squad))))
     return moves, max(0, len(moves) - st.ft)
 
 

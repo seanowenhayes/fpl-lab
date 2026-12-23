@@ -6,9 +6,11 @@ and `journal.entry_picks()` can write, so pages must not call them.
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import sys
+from contextlib import contextmanager
 
 import pandas as pd
 import streamlit as st
@@ -18,9 +20,12 @@ RESEARCH = os.path.join(ROOT, "research")
 if RESEARCH not in sys.path:
     sys.path.insert(0, RESEARCH)
 
+import backtest as BT  # noqa: E402
 import barry_upgrade as B  # noqa: E402
 import chip_calendar as CC  # noqa: E402
 import chips as C  # noqa: E402
+import decision_replay as D  # noqa: E402
+import ds_model as DS  # noqa: E402
 import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
@@ -39,8 +44,9 @@ class Unavailable(Exception):
     """Data a page needs is missing. The message says how to get it."""
 
 
-def query(sql, params=(), path=None):
-    """Run a read-only query and return a DataFrame, or raise `Unavailable`."""
+@contextmanager
+def connect(path=None):
+    """A read-only connection. Missing or half-built tables raise `Unavailable`."""
     path = path or FPL_DB
     name = os.path.basename(path)
     if path == FPL_DB and jobs.rebuilding():
@@ -49,7 +55,7 @@ def query(sql, params=(), path=None):
         raise Unavailable(f"{name} does not exist yet. Run ./weekly data to build it.")
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
     try:
-        return pd.read_sql_query(sql, con, params=params)
+        yield con
     except (pd.errors.DatabaseError, sqlite3.Error) as e:
         if any(s in str(e) for s in ("no such table", "no such column", "locked")):
             raise Unavailable(f"{name} is incomplete or being rebuilt ({e}). "
@@ -57,6 +63,12 @@ def query(sql, params=(), path=None):
         raise
     finally:
         con.close()
+
+
+def query(sql, params=(), path=None):
+    """Run a read-only query and return a DataFrame, or raise `Unavailable`."""
+    with connect(path) as con:
+        return pd.read_sql_query(sql, con, params=params)
 
 
 @st.cache_data(ttl=API_TTL, show_spinner="Reading the FPL API…")
@@ -198,11 +210,8 @@ def results(team):
 
     FPL adds a double gameweek's two matches together, so those have no xG."""
     query("SELECT 1 FROM player_gw LIMIT 1")      # says so if there is no xG to read
-    con = sqlite3.connect(f"file:{FPL_DB}?mode=ro", uri=True, timeout=5)
-    try:
+    with connect() as con:
         xg = P.team_xg_by_fixture(con)
-    finally:
-        con.close()
     out = []
     for f in sorted(fixtures(), key=lambda f: f["kickoff_time"] or ""):
         if not f["finished"] or team not in (f["team_h"], f["team_a"]):
@@ -357,6 +366,72 @@ def upgrades(target=None, horizon=8):
     """`barry_upgrade.scan()`, as `./weekly bench` runs it. Fast."""
     next_gameweek()
     return B.scan(bootstrap(), fixtures(), squad_state(), target, horizon)
+
+
+def _built():
+    """Changes whenever fpl.db is rewritten, by a job or from the terminal."""
+    try:
+        return os.stat(FPL_DB).st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def _finished(got):
+    if not got["rows"]:
+        raise Unavailable("There are not enough finished gameweeks to test a model on yet. "
+                          "It needs three before the first one it predicts.")
+    return got["rows"]
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _backtest(built):
+    with connect() as con:
+        return BT.metrics(_finished(BT.walk_forward(con)))
+
+
+def backtest():
+    """`backtest.metrics()` for this season, as `./weekly backtest` runs it."""
+    return _backtest(_built())
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _second_model(built):
+    with connect() as con:
+        shipped = _finished(BT.walk_forward(con))
+        try:
+            other = _finished(DS.walk_forward(con))
+        except RuntimeError as e:
+            raise Unavailable(f"The second model could not be tested: {e}") from e
+    return BT.metrics(other), BT.compare(other, shipped)
+
+
+def second_model():
+    """The `ds` model's metrics, as `./weekly ds --backtest` prints them, and its
+    paired error against the shipped model. Slow the first time."""
+    return _second_model(_built())
+
+
+def player_names():
+    return dict(query("SELECT id, web_name FROM elements").itertuples(index=False))
+
+
+def replays():
+    """{file name: saved result} of `./weekly replay --json`, newest first."""
+    out = {}
+    try:
+        names = sorted((n for n in os.listdir(D.SAVED) if n.endswith(".json")),
+                       reverse=True)
+    except FileNotFoundError:
+        return out
+    for name in names:
+        try:
+            with open(os.path.join(D.SAVED, name)) as fh:
+                got = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(got, dict) and got.get("kind") in ("model", "policies"):
+            out[name] = got
+    return out
 
 
 def coverage(path=None):
