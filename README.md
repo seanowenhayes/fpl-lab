@@ -363,12 +363,12 @@ to 5 — and scores what the tool would have told you, using FPL's autosub rules
 | points per gameweek, net of hits | all | 2025-26 holdout |
 |---|---|---|
 | last-3 averages, one-week rule | 53.40 | 50.64 |
-| the model, one-week rule | 55.72 | 54.29 |
-| **the model, planner (shipped)** | **57.48** | **55.61** |
-| the planner with hits allowed | - | 53.94 |
+| the model, one-week rule | 56.32 | 54.51 |
+| **the model, planner (shipped)** | **57.26** | **55.34** |
+| the planner with hits allowed (before the away-team fix) | - | 53.94 |
 
-The planner beats the one-week rule by +1.76, 95% CI [+0.27, +3.30], so it gives
-the transfer verdict. On the holdout alone the gain is +1.32 and not conclusive.
+The planner scores +0.94 over the one-week rule, 95% CI [-0.45, +2.37], so it gives
+the transfer verdict, but the lead is not conclusive. On the holdout it is +0.83.
 Hits lost points on both the tuning seasons and the holdout, so they are off by default.
 
 ```bash
