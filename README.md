@@ -282,12 +282,12 @@ exist before 2023/24, so this is the longest clean window:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection | **2.50** | **1.50** | **0.568** | **0.324** |
+| projection | **2.49** | **1.50** | **0.571** | **0.340** |
 | last-3 average | 2.76 | 1.65 | 0.544 | 0.263 |
 | points per game | 2.61 | 1.65 | 0.480 | 0.293 |
 
-Paired bootstrap: the projection beats the last-3 average by 0.143 MAE, 95% CI
-[0.134, 0.152], model better in 100% of resamples.
+Paired bootstrap: the projection beats the last-3 average by 0.147 MAE, 95% CI
+[0.139, 0.156], model better in 100% of resamples.
 
 The shipped model fits its ratings on **xG**, so the three xG seasons are the
 configuration that actually runs — `--xg-weight 1` replays it, and it is the one
@@ -295,7 +295,7 @@ to compare against the row above:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection (xG, 2023/24–2025/26) | **2.47** | **1.50** | **0.563** | **0.330** |
+| projection (xG, 2023/24–2025/26) | **2.46** | **1.49** | **0.567** | **0.346** |
 | last-3 average | 2.71 | 1.62 | 0.560 | 0.273 |
 | points per game | 2.56 | 1.62 | 0.491 | 0.303 |
 
@@ -314,6 +314,9 @@ once, and the plain report prints in-sample and holdout separately.
 `decision_replay.py` marks it with `*` and prints its delta on its own line.
 The constants that shipped before this existed were chosen on every season, so
 the holdout is only fully clean for changes made from here on.
+
+Until 2026-12-23 every away team was given its opponent's expected goals. The
+figures above are with that fixed. FINDINGS.md has the before and after.
 
 The backtest is also what found two bugs: expected minutes were shrunk toward
 72 (a starter's number), which over-projected every rotation player and made

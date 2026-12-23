@@ -86,6 +86,8 @@ PREV_PRIOR = False        # shrink each player toward his own previous-season
 PREV_PRIOR_K = 5.0        # pseudo-90s pulling last season's rate to the
                           # positional mean (a 3-appearance season is mostly prior)
 
+FORECAST_WEEKS = 8        # gameweeks of forecasts that fpl.db stores and pages show
+
 USE_XG = True             # fit team ratings on expected goals when available
                           # (`team_xg_by_fixture`, below). Measured on 105
                           # gameweeks, 30,529 player-gameweeks: played-only MAE
@@ -270,6 +272,36 @@ def gw_fixtures(fixtures, gw):
     return out
 
 
+def fixture_forecast(rat, short, fixtures, gw):
+    """One (team, opponent, home, goals for, goals against, clean-sheet chance)
+    per team-fixture, so a double gameweek contributes two rows for a team."""
+    out = []
+    for tid, games in gw_fixtures(fixtures, gw).items():
+        for opp, home in games:
+            if tid not in short or opp not in short:
+                continue
+            # predict() takes the home side first, whichever team this row is for
+            if home:
+                lam_for, lam_against = rat.predict(short[tid], short[opp])
+            else:
+                lam_against, lam_for = rat.predict(short[opp], short[tid])
+            out.append((tid, opp, home, lam_for, lam_against, math.exp(-lam_against)))
+    return out
+
+
+def team_totals(forecast):
+    """{team: (goals for, goals against, chance of a clean sheet)} for a gameweek.
+
+    Goals add up over a double gameweek. The clean sheet is the chance of at
+    least one: a double can bring two, but a single probability is what the
+    team_fixture_proj column promises."""
+    out = {}
+    for tid, _opp, _home, lam_for, lam_against, p_cs in forecast:
+        f, a, cs = out.get(tid, (0.0, 0.0, 0.0))
+        out[tid] = (f + lam_for, a + lam_against, 1.0 - (1.0 - cs) * (1.0 - p_cs))
+    return out
+
+
 RETURN_DATE = re.compile(r"(?:Suspended until|Expected back) (\d{1,2} [A-Z][a-z]{2})\b")
 
 
@@ -353,14 +385,7 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
     by_team = gw_fixtures(fixtures, gw)
 
     # one row per team-fixture: a double gameweek contributes two.
-    per_fixture = []
-    for tid, games in by_team.items():
-        for opp, home in games:
-            if tid not in short or opp not in short:
-                continue
-            lh, la = rat.predict(short[tid], short[opp])
-            lam_for, lam_against = (lh, la) if home else (la, lh)
-            per_fixture.append((tid, lam_for, lam_against, math.exp(-lam_against)))
+    per_fixture = fixture_forecast(rat, short, fixtures, gw)
     if not per_fixture:
         if trace is not None:
             trace.update((e["id"], {"why_zero": "blank", "steps": [], "final": 0.0})
@@ -368,21 +393,18 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
         return {}, by_team, short, 0.0, 0.0, {}, {}
 
     # league reference levels, per fixture, computed from this gw's fixture set
-    mean_lam = sum(r[1] for r in per_fixture) / len(per_fixture)
-    mean_cs = sum(r[3] for r in per_fixture) / len(per_fixture)
+    mean_lam = sum(r[3] for r in per_fixture) / len(per_fixture)
+    mean_cs = sum(r[5] for r in per_fixture) / len(per_fixture)
 
-    lams, css = {}, {}
-    # aggregates for the DB / display: total goal expectancy, and the chance of
-    # at least one clean sheet (a double gameweek can clean-sheet twice, but a
-    # single probability is what the team_fixture_proj column promises).
-    for tid, lam_for, _lam_against, p_cs in per_fixture:
-        lams[tid] = lams.get(tid, 0.0) + lam_for
-        css[tid] = 1.0 - (1.0 - css.get(tid, 0.0)) * (1.0 - p_cs)
+    # aggregates for display
+    totals = team_totals(per_fixture)
+    lams = {tid: t[0] for tid, t in totals.items()}
+    css = {tid: t[2] for tid, t in totals.items()}
 
     # multiplier of every fixture relative to an average fixture, summed per
     # team so a double gameweek naturally doubles the base.
     mult, each = {}, {}
-    for tid, lam_for, _lam_against, p_cs in per_fixture:
+    for tid, _opp, _home, lam_for, _lam_against, p_cs in per_fixture:
         att = 1 + q.att_elasticity * (lam_for - mean_lam) / max(mean_lam, 0.5)
         dfn = 1 + q.cs_elasticity * (p_cs - mean_cs) / max(mean_cs, 0.05)
         att, dfn = max(0.70, min(1.40, att)), max(0.70, min(1.40, dfn))
