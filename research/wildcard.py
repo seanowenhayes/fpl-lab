@@ -33,7 +33,7 @@ import squad as S  # noqa: E402
 import projection as F  # noqa: E402
 from projection import get, load_squad, project_horizon  # noqa: E402
 
-BENCH_WEIGHT = 0.15         # bench cover is not worthless
+BENCH_WEIGHT = 0.15         # bench cover is not worthless when choosing a squad
 
 
 def build_pool(boot, proj, pos_of=None):
@@ -73,19 +73,18 @@ def prepare(boot, fixtures, state, gw=None, horizon=4):
 def search(case, iterations=15000, seed=7):
     """The best fifteen for a :func:`prepare` case, or None if none is affordable.
 
-    ``gain`` is per gameweek. The new squad's score counts a share of its bench
-    (``bench_share``, in points) and your squad's does not.
+    ``gain`` is per gameweek, XI and captain against XI and captain. The bench
+    counts a little when choosing the squad, but not in either score.
     """
     best, _score = S.optimise_squad(
         case["pool"], budget=case["budget"], max_per_team=3,
         bench_weight=BENCH_WEIGHT, iterations=iterations, seed=seed)
     if not best:
         return None
-    mine, xi = S.best_xi(case["mine"]), S.best_xi(best, bench_weight=BENCH_WEIGHT)
+    mine, xi = S.best_xi(case["mine"]), S.best_xi(best)
     my_score, new = mine.score if mine else 0.0, {p["id"] for p in best}
     return {"xi": xi, "cost": sum(p["cost"] for p in best), "my_score": my_score,
             "gain": xi.score - my_score,
-            "bench_share": BENCH_WEIGHT * sum(p["proj"] for p in xi.bench),
             "out": [i for i in case["squad"] if i not in new],
             "in": [p["id"] for p in best if p["id"] not in set(case["squad"])]}
 

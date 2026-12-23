@@ -19,6 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import projection as P
 import squad as S
 from projection import get, project_horizon, load_squad
 
@@ -28,16 +29,18 @@ def scan(boot, fixtures, state, target=None, horizon=8):
 
     ``state`` is what `load_squad` returns. ``target`` is an element id and
     defaults to your weakest player by projection. Each entry of ``rows`` is
-    (points gained per gameweek, element id, extra cost in 0.1m).
+    (points gained per gameweek, element id, extra cost in 0.1m). Money is what
+    FPL pays you for the player, which can be less than their price.
     """
     gw = next(e["id"] for e in boot["events"] if e["is_next"])
     el = {e["id"]: e for e in boot["elements"]}
-    squad, bank, _purchases, _meta = state
+    squad, bank, purchases, meta = state
     proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + horizon)))
     pos = {i: e["element_type"] for i, e in el.items()}
     if target is None:
         target = min(squad, key=lambda i: proj.get(i, 0.0))
-    budget = el[target]["now_cost"] + bank
+    sell = P.selling_prices([target], el, purchases, meta)[target]
+    budget = sell + bank
 
     keep = [x for x in squad if x != target]
     clubs = {}
@@ -50,9 +53,9 @@ def scan(boot, fixtures, state, target=None, horizon=8):
                 or proj[c] <= 0 or clubs.get(e["team"], 0) >= 3):
             continue
         rows.append((S.score_ids(keep + [c], proj, pos) - base, c,
-                     e["now_cost"] - el[target]["now_cost"]))
+                     e["now_cost"] - sell))
     rows = sorted((r for r in rows if r[0] > 0.005), reverse=True)
-    return {"gw": gw, "target": target, "budget": budget, "proj": proj, "rows": rows}
+    return {"gw": gw, "target": target, "sell": sell, "budget": budget, "proj": proj, "rows": rows}
 
 
 def main():
@@ -89,7 +92,8 @@ def main():
           f"{el[target]['minutes']}min  {el[target]['starts']}starts  "
           f"{el[target]['total_points']/max(el[target]['minutes'],1)*90:.2f}pts/90\n")
 
-    print(f"budget for a replacement: £{got['budget']/10:.1f}m\n")
+    print(f"budget for a replacement: £{got['budget']/10:.1f}m "
+          f"(sells for £{got['sell']/10:.1f}m + bank)\n")
 
     if not rows:
         print(f"  nothing affordable gains points -> keep {name}\n")
