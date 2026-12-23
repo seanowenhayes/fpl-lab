@@ -150,9 +150,11 @@ def run(title, args):
     sys.stdout.flush()
     if r.returncode != 0:
         print(f"  (exited {r.returncode})", file=sys.stderr)
+    return r.returncode == 0
 
 
 def main():
+    """Returns 1 if any section failed, so a caller can tell without reading the output."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", choices=("team", "lineup", "transfers", "chips",
                                        "bench", "wildcard"))
@@ -160,26 +162,27 @@ def main():
     a = ap.parse_args()
 
     snap = header()
-    only = a.only
+    only, ok = a.only, []
 
     if only in (None, "team"):
         render_squad(snap)
     if only in (None, "lineup"):
-        run("LINEUP -- apply the model's XI, armband and bench",
-            ["research/lineup.py"])
+        ok.append(run("LINEUP -- apply the model's XI, armband and bench",
+                      ["research/lineup.py"]))
     if only in (None, "transfers"):
-        run("TRANSFERS -- the verdict", ["research/planner.py"])
+        ok.append(run("TRANSFERS -- the verdict", ["research/planner.py"]))
     if only in (None, "chips"):
-        run("CHIP CALENDAR", ["research/chip_calendar.py"])
+        ok.append(run("CHIP CALENDAR", ["research/chip_calendar.py"]))
     if only in (None, "bench"):
-        run("BENCH UPGRADES vs the -4 break-even", ["research/barry_upgrade.py"])
+        ok.append(run("BENCH UPGRADES vs the -4 break-even", ["research/barry_upgrade.py"]))
     if only in (None, "wildcard"):
-        run("WILDCARD / FREE HIT -- best 15 from scratch", ["research/wildcard.py"])
+        ok.append(run("WILDCARD / FREE HIT -- best 15 from scratch", ["research/wildcard.py"]))
 
     print(f"\n{'=' * 78}")
     print("reminder: fixtures reschedule, so re-run this before every deadline")
     print("=" * 78)
+    return 0 if all(ok) else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
