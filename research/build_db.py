@@ -450,9 +450,10 @@ def build(verbose=True):
     upcoming = [e["id"] for e in boot["events"] if not e["finished"]]
     n_proj = 0
     by_event = {}
-    for gw in upcoming[:8]:
-        proj, fx, _short, _mcs, _ml, css, lams = P.project(
-            boot, fixtures, gw, xg=xg)
+    rat, short = P.build_ratings(boot, fixtures, xg)
+    for gw in upcoming[:P.FORECAST_WEEKS]:
+        proj = P.project(boot, fixtures, gw, xg=xg)[0]
+        totals = P.team_totals(P.fixture_forecast(rat, short, fixtures, gw))
         by_event[gw] = proj
         teams_gw = {}
         for f in fixtures:
@@ -462,7 +463,7 @@ def build(verbose=True):
             teams_gw[f["team_a"]] = (f["team_h"], 0, f["team_a_difficulty"])
         cur.executemany(
             "INSERT OR REPLACE INTO team_fixture_proj VALUES (?,?,?,?,?,?,?,?)",
-            [(gw, tid, opp, home, lams.get(tid), lams.get(opp), css.get(tid), fdr)
+            [(gw, tid, opp, home, *totals.get(tid, (None, None, None)), fdr)
              for tid, (opp, home, fdr) in teams_gw.items()])
         cur.executemany(
             "INSERT OR REPLACE INTO player_proj VALUES (?,?,?)",

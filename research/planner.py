@@ -22,8 +22,8 @@ horizon at once as a mixed-integer program, using the shipped projection
                        - 4 * hits
 
 This is the transfer verdict in `./weekly`. Re-solved every week and acting only
-on the first week's moves, it beat the one-week rule in the decision replay by
-+1.76 pts/GW, 95% CI [+0.27, +3.30] (`decision_replay.py --policy one-week
+on the first week's moves, it scored more than the one-week rule in the replay:
++0.94 pts/GW, 95% CI [-0.45, +2.37], so not conclusive (`decision_replay.py --policy one-week
 --policy planner`). `--decay` and `--bench-weight` are flat around their
 defaults. Hits are off because allowing them lost about 0.8 pts/GW. Later rows
 are a schedule to re-solve next week, not advice.

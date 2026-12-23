@@ -34,7 +34,10 @@ Overview shows the deadline, your account, the model's XI and captain, and the
 transfer verdict. My team compares your picks with that XI and projects your
 players and your team score over five gameweeks. Players plots everyone's price against projection.
 Pick one to see how the projection was reached, step by step, with this season,
-past seasons, and price and projection history. The Tasks page runs
+past seasons, and price and projection history. Fixtures shows every club's next
+eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, rates
+each club's attack and defence, and opens one club with its xG so far and a link
+to its players. The Tasks page runs
 these commands in the background, one at a time, with live output and a history.
 A job keeps running if you close the page or stop the dashboard. Status shows
 the season, your squad and the databases.
@@ -282,12 +285,12 @@ exist before 2023/24, so this is the longest clean window:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection | **2.50** | **1.50** | **0.568** | **0.324** |
+| projection | **2.49** | **1.50** | **0.571** | **0.340** |
 | last-3 average | 2.76 | 1.65 | 0.544 | 0.263 |
 | points per game | 2.61 | 1.65 | 0.480 | 0.293 |
 
-Paired bootstrap: the projection beats the last-3 average by 0.143 MAE, 95% CI
-[0.134, 0.152], model better in 100% of resamples.
+Paired bootstrap: the projection beats the last-3 average by 0.147 MAE, 95% CI
+[0.139, 0.156], model better in 100% of resamples.
 
 The shipped model fits its ratings on **xG**, so the three xG seasons are the
 configuration that actually runs — `--xg-weight 1` replays it, and it is the one
@@ -295,7 +298,7 @@ to compare against the row above:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection (xG, 2023/24–2025/26) | **2.47** | **1.50** | **0.563** | **0.330** |
+| projection (xG, 2023/24–2025/26) | **2.46** | **1.49** | **0.567** | **0.346** |
 | last-3 average | 2.71 | 1.62 | 0.560 | 0.273 |
 | points per game | 2.56 | 1.62 | 0.491 | 0.303 |
 
@@ -314,6 +317,9 @@ once, and the plain report prints in-sample and holdout separately.
 `decision_replay.py` marks it with `*` and prints its delta on its own line.
 The constants that shipped before this existed were chosen on every season, so
 the holdout is only fully clean for changes made from here on.
+
+Until 2026-12-23 every away team was given its opponent's expected goals. The
+figures above are with that fixed. FINDINGS.md has the before and after.
 
 The backtest is also what found two bugs: expected minutes were shrunk toward
 72 (a starter's number), which over-projected every rotation player and made
@@ -357,12 +363,12 @@ to 5 — and scores what the tool would have told you, using FPL's autosub rules
 | points per gameweek, net of hits | all | 2025-26 holdout |
 |---|---|---|
 | last-3 averages, one-week rule | 53.40 | 50.64 |
-| the model, one-week rule | 55.72 | 54.29 |
-| **the model, planner (shipped)** | **57.48** | **55.61** |
-| the planner with hits allowed | - | 53.94 |
+| the model, one-week rule | 56.32 | 54.51 |
+| **the model, planner (shipped)** | **57.26** | **55.34** |
+| the planner with hits allowed (before the away-team fix) | - | 53.94 |
 
-The planner beats the one-week rule by +1.76, 95% CI [+0.27, +3.30], so it gives
-the transfer verdict. On the holdout alone the gain is +1.32 and not conclusive.
+The planner scores +0.94 over the one-week rule, 95% CI [-0.45, +2.37], so it gives
+the transfer verdict, but the lead is not conclusive. On the holdout it is +0.83.
 Hits lost points on both the tuning seasons and the holdout, so they are off by default.
 
 ```bash
