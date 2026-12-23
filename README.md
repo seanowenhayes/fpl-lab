@@ -11,6 +11,43 @@ in this directory; force one with `/skill:name`.
 | `fpl-ownership-movers` | Week-over-week ownership change, net transfers in/out, price rise/fall risk |
 | `fpl-captain-stats` | Which stats predict next-GW points/captaincy hauls, plus a data-driven captain watchlist |
 
+## The dashboard
+
+It needs Python 3.12 and runs on this Mac only. The first time:
+
+```bash
+pip install -r requirements.txt
+./weekly data            # builds fpl.db, about 10 seconds
+./weekly ui              # opens http://localhost:8501
+```
+
+After that, `./weekly ui` is enough. Press Ctrl+C in the terminal to stop it.
+
+It is set up for the team in `.fpl.json`: change `entry_id` there to use another.
+Pages about your own team need a snapshot of it, which only a logged-in browser
+can fetch. Set up the [Chrome extension](#refreshing-your-team-from-chrome), or
+follow **Refresh your team** on the Tasks page. The other pages work without one.
+To see past seasons and run decision replays, also run
+`python3 research/ingest_history.py` once.
+
+| page | what it shows |
+|---|---|
+| Overview | the deadline, your account, the model's XI and captain, the transfer verdict |
+| My team | your picks against that XI, with projections over five gameweeks |
+| Players | everyone's price against projection. Pick one to see how it was reached, step by step, with past seasons and history |
+| Fixtures | eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, club ratings, and each club's xG |
+| Transfers and chips | the verdict with its five-week plan, then alternatives: other moves, chip timing, a wildcard squad, single upgrades |
+| Model lab | tests of the projection on this season, decision replays, and the `ds` model, which is not the verdict |
+| Review | past advice against what you did, for XI, captain and transfers, with a running total |
+| Tasks | runs the `./weekly` commands in the background, one at a time, with live output and a history |
+| Status | the season, your squad and the databases |
+
+A job keeps running if you close the page or stop the dashboard. Pages only read:
+Review uses picks that are already saved, and its **Fetch results** button runs
+`./weekly review --all` to save new ones. Advice is only there to review if
+`./weekly`, or Full analysis on the Tasks page, ran before the deadline.
+`docs/ui-plan.md` is the plan the dashboard was built from.
+
 ## Weekly workflow
 
 One loop, every gameweek. Refresh state first, then analyse.
@@ -29,23 +66,7 @@ alternatives, `./weekly review` looks back, `./weekly ds` runs the alternative d
 --backtest` grades it on the current season), and `./weekly status` shows
 snapshot age, bank, free transfers and chips.
 
-`./weekly ui` opens a local dashboard in your browser, on this Mac only. The
-Overview shows the deadline, your account, the model's XI and captain, and the
-transfer verdict. My team compares your picks with that XI and projects your
-players and your team score over five gameweeks. Players plots everyone's price against projection.
-Pick one to see how the projection was reached, step by step, with this season,
-past seasons, and price and projection history. Fixtures shows every club's next
-eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, rates
-each club's attack and defence, and opens one club with its xG so far and a link
-to its players. Transfers and chips
-shows the transfer verdict with its five-week plan, then the alternatives: other
-moves, chip timing, a wildcard squad and single-player upgrades. Model lab tests
-the projection on this season, runs decision replays and charts the saved ones, and
-compares the `ds` model, which is not the verdict. The Tasks page runs
-these commands in the background, one at a time, with live output and a history.
-A job keeps running if you close the page or stop the dashboard. Status shows
-the season, your squad and the databases.
-`docs/ui-plan.md` lists what comes next.
+`./weekly ui` opens all of this as a [dashboard](#the-dashboard).
 
 ### Refreshing your team from Chrome
 
@@ -108,6 +129,7 @@ append-only and gitignored. **Back it up, and never delete it.**
 The review splits points into XI, captain and transfers, and only uses advice
 recorded before the deadline. Your team comes from FPL's public picks. Run
 `./weekly data` after the last match so the gameweek counts as finished.
+The dashboard's Review page charts the same figures.
 
 ## The database
 
