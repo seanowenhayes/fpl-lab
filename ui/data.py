@@ -134,10 +134,11 @@ def next_gameweek():
     return nxt
 
 
-def lineup():
-    """`lineup.advise()` for your snapshot, as `./weekly lineup` runs it."""
+def lineup(gw=None):
+    """`lineup.advise()` for your snapshot, as `./weekly lineup` runs it. ``gw``
+    defaults to the next gameweek; a later one assumes you make no transfers."""
     picks = sorted(snapshot()["snapshot"]["picks"], key=lambda p: p["position"])
-    got = L.advise(picks, bootstrap(), fixtures(), gw=next_gameweek()["id"])
+    got = L.advise(picks, bootstrap(), fixtures(), gw=gw or next_gameweek()["id"])
     if got is None:
         raise Unavailable("Your squad cannot field a legal XI, so there is no advice.")
     return got

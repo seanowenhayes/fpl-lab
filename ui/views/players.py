@@ -265,13 +265,14 @@ def history(e, gw):
                "Each data rebuild adds one, so this grows over the season.")
 
 
-def detail(e, gw, trace, row):
+def detail(e, gw, trace, row, span, total):
     boot, fixtures = data.bootstrap(), data.fixtures()
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
     tiles = st.container(horizontal=True)
     for label, value in (("Club", row["team"]), ("Position", row["pos"]),
                          ("Price", f"£{row['price']:.1f}m"),
                          (f"GW{gw} projection", f"{trace[e['id']]['final']:.2f}"),
+                         (f"{span} total", f"{total:.2f}"),
                          ("Points so far", row["points"]), ("Form", f"{row['form']:.1f}"),
                          ("Owned by", f"{row['owned']:.1f}%")):
         tiles.metric(label, value)
@@ -308,7 +309,8 @@ def page():
         everyone([r for r in rows if keep(r)], "Projected points"
                  + (" per gameweek" if when == AVERAGE else ""), chosen)
     gw = gws[0] if when == AVERAGE else when
-    detail(el[chosen], gw, got[gw][1], by_id[chosen])
+    detail(el[chosen], gw, got[gw][1], by_id[chosen],
+           f"GW{gws[0]}–{gws[-1]}", sum(proj[g].get(chosen, 0.0) for g in gws))
 
 
 st.title("Players")
