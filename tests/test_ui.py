@@ -21,7 +21,7 @@ import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
 import week as W  # noqa: E402
-from ui import charts, data  # noqa: E402
+from ui import charts, data, jobs  # noqa: E402
 
 for _name in ("streamlit.runtime.caching.cache_data_api",
               "streamlit.runtime.scriptrunner_utils.script_run_context"):
@@ -95,7 +95,8 @@ class World(unittest.TestCase):
                 (P, "team_xg_by_fixture", lambda con=None: {}),
                 (P, "SNAPSHOT", self.snap), (RS, "SNAPSHOT", self.snap),
                 (data, "FPL_DB", self.path("fpl.db")),
-                (data, "JOURNAL_DB", self.path("journal.db"))):
+                (data, "JOURNAL_DB", self.path("journal.db")),
+                (jobs, "FOLDER", self.path("jobs"))):
             p = mock.patch.object(target, name, value)
             p.start()
             self.addCleanup(p.stop)
