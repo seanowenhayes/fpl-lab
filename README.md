@@ -30,9 +30,12 @@ alternatives, `./weekly review` looks back, `./weekly ds` runs the alternative d
 snapshot age, bank, free transfers and chips.
 
 `./weekly ui` opens a local dashboard in your browser, on this Mac only. The
-Status page shows the season, your team and the databases. The Tasks page runs
+Overview shows the deadline, your account, the model's XI and captain, and the
+transfer verdict. My team compares your picks with that XI and projects your
+players over five gameweeks. The Tasks page runs
 these commands in the background, one at a time, with live output and a history.
-A job keeps running if you close the page or stop the dashboard.
+A job keeps running if you close the page or stop the dashboard. Status shows
+the season, your squad and the databases.
 `docs/ui-plan.md` lists what comes next.
 
 `./weekly lineup` is the one to read first each week. It re-scores your **current

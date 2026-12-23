@@ -7,6 +7,7 @@ better/worse uses `diverging`. Pair a status colour with words, never alone.
 from __future__ import annotations
 
 import plotly.graph_objects as go
+from plotly.colors import sample_colorscale
 import streamlit as st
 
 THEMES = {
@@ -82,6 +83,75 @@ def ranked_bars(labels, values, unit, hover=None, name=None):
         hovertemplate="<b>%{y}</b><br>%{x:.2f} " + unit + "%{customdata}<extra></extra>"))
     style(fig, x=unit.capitalize(), height=60 + 28 * len(values), name=name)
     return fig.update_yaxes(showgrid=False)
+
+
+def pitch(players, bench, changed="Changed", name=None):
+    """A starting XI in rows, goalkeeper at the top, with the bench below.
+
+    Each player is a dict: ``pos`` (1 to 4), ``label``, ``under`` (a second
+    line), ``value``, ``hover`` and ``changed``. Changed players get another
+    colour and a square, and ``changed`` names them in the legend. The bench is
+    drawn in the order given.
+    """
+    t = theme(name)
+    rows = [[p for p in players if p["pos"] == pos] for pos in (1, 2, 3, 4)] + [bench]
+    spots = [(p, (k + 1) / (len(row) + 1), -y - (0.3 if y == 4 else 0))
+             for y, row in enumerate(rows) for k, p in enumerate(row)]
+    fig = go.Figure()
+    for flag, colour, symbol, legend in ((False, t["series"][0], "circle", "Same place"),
+                                         (True, t["series"][1], "square", changed)):
+        mine = [s for s in spots if bool(s[0].get("changed")) == flag]
+        if not mine:
+            continue
+        xs, ys = [x for _, x, _ in mine], [y for _, _, y in mine]
+        fig.add_trace(go.Scatter(
+            x=xs, y=ys, mode="markers+text", name=legend, showlegend=True,
+            marker=dict(size=38, symbol=symbol, color=t["surface"],
+                        line=dict(color=colour, width=3)),
+            text=[f"{p['value']:.1f}" for p, _, _ in mine], textposition="middle center",
+            customdata=[p["hover"] for p, _, _ in mine],
+            hovertemplate="%{customdata}<extra></extra>"))
+        fig.add_trace(go.Scatter(                     # the names, clear of the markers
+            x=xs, y=ys, mode="markers+text", showlegend=False, hoverinfo="skip",
+            marker=dict(size=38, opacity=0), textposition="bottom center",
+            text=[f"{p['label']}<br><span style='color:{t['muted']}'>{p['under']}</span>"
+                  for p, _, _ in mine], textfont_size=12))
+    style(fig, height=600, name=name)
+    fig.update_layout(showlegend=any(s[0].get("changed") for s in spots),
+                      legend=dict(y=1.02, yanchor="bottom", itemclick=False,
+                                  itemdoubleclick=False))
+    fig.add_shape(type="rect", x0=0, x1=1, y0=0.4, y1=-3.75, layer="below",
+                  line=dict(color=t["grid"], width=1))
+    fig.add_shape(type="rect", x0=0.3, x1=0.7, y0=0.4, y1=-0.65, layer="below",
+                  line=dict(color=t["grid"], width=1))
+    fig.add_annotation(x=0, y=-3.88, text="Bench, in autosub order", showarrow=False,
+                       xanchor="left", font_color=t["muted"])
+    fig.update_xaxes(visible=False, range=[0, 1], fixedrange=True)
+    fig.update_yaxes(visible=False, range=[-5.0, 0.45], fixedrange=True)
+    return fig
+
+
+def ink_on(value, top, scale):
+    """Black or white, whichever reads better on ``value``'s cell colour."""
+    share = min(max(value / top, 0.0), 1.0) if top else 0.0
+    rgb = sample_colorscale(scale, [share], colortype="tuple")[0]
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb)
+    return "#000000" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 else "#ffffff"
+
+
+def heatmap(rows, columns, values, text, hover, unit, x="", y="", name=None):
+    """A labelled grid of magnitudes, first row on top."""
+    scale, top = sequential(name), max((v for row in values for v in row), default=0) or 1
+    text = [[f"<span style='color:{ink_on(v, top, scale)}'>{s}</span>"
+             for v, s in zip(row, words)] for row, words in zip(values, text)]
+    fig = go.Figure(go.Heatmap(
+        x=columns, y=rows, z=values, text=text, customdata=hover,
+        texttemplate="%{text}", textfont_size=12, hovertemplate="%{customdata}<extra></extra>",
+        colorscale=scale, zmin=0, zmax=top, xgap=2, ygap=2,
+        colorbar=dict(title=dict(text=unit, side="right"), outlinewidth=0, thickness=12)))
+    style(fig, x=x, y=y, height=90 + 40 * len(rows), name=name)
+    fig.update_xaxes(showgrid=False, side="top")
+    return fig.update_yaxes(showgrid=False, autorange="reversed", title_standoff=16)
 
 
 def show(fig, key=None):
