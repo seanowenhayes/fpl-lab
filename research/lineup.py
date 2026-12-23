@@ -79,6 +79,44 @@ def flag_of(e, proj):
     return ""
 
 
+def advise(picks, boot, fixtures, gw=None, horizon=1):
+    """The model's selection from your fifteen, next to what you picked.
+
+    Reads nothing and records nothing, so a page can call it freely. Returns
+    None if the squad cannot field a legal XI. ``swaps_out`` and ``bench_now``
+    are element ids, best projection first and in your order respectively;
+    ``swaps_in`` is likewise best first.
+    """
+    gw = gw or next(e["id"] for e in boot["events"] if e["is_next"])
+    el = {e["id"]: e for e in boot["elements"]}
+    proj, _, _ = project_horizon(boot, fixtures, range(gw, gw + horizon))
+    proj1, _, _ = project_horizon(boot, fixtures, [gw])
+    best = S.best_xi([{"id": p["element"], "pos": el[p["element"]]["element_type"],
+                       "proj": proj.get(p["element"], 0.0)} for p in picks])
+    if best is None:
+        return None
+
+    xi_ids = [p["element"] for p in picks if p["position"] <= 11]
+    model_ids = [p["id"] for p in best.xi]
+    return {
+        "gw": gw, "horizon": horizon, "best": best, "proj": proj, "proj_gw": proj1,
+        # your picks, scored the same way the model scores its own
+        "your_xi": xi_ids,
+        "your_captain": next((p["element"] for p in picks if p.get("is_captain")), None),
+        "your_vice": next((p["element"] for p in picks if p.get("is_vice_captain")), None),
+        "your_score": picks_score(picks, proj, el),
+        "your_score_gw": picks_score(picks, proj1, el),
+        "model_score_gw": (sum(proj1.get(i, 0.0) for i in model_ids)
+                           + proj1.get(best.captain["id"], 0.0)),
+        "legal": picks_shape(picks, el) in S.FORMATIONS,
+        "swaps_out": sorted((i for i in xi_ids if i not in model_ids),
+                            key=lambda i: -proj.get(i, 0.0)),
+        "swaps_in": sorted((i for i in model_ids if i not in xi_ids),
+                           key=lambda i: -proj.get(i, 0.0)),
+        "bench_now": [p["element"] for p in picks if p["position"] > 11],
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--horizon", type=int, default=1,
@@ -96,55 +134,41 @@ def main():
 
     boot = get("/bootstrap-static/")
     fixtures = get("/fixtures/")
-    gw = a.gw or next(e["id"] for e in boot["events"] if e["is_next"])
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
 
-    proj, _, _ = project_horizon(boot, fixtures, range(gw, gw + a.horizon))
-    proj1, _, _ = project_horizon(boot, fixtures, [gw])
-    span = "GW%d" % gw if a.horizon == 1 else f"GW{gw}-{gw + a.horizon - 1}"
-
-    ids = [p["element"] for p in picks]
-    players = [{"id": i, "pos": el[i]["element_type"], "proj": proj.get(i, 0.0)}
-               for i in ids]
-    best = S.best_xi(players)
-    if best is None:
+    advice = advise(picks, boot, fixtures, gw=a.gw, horizon=a.horizon)
+    if advice is None:
         print("your squad cannot field a legal XI", file=sys.stderr)
         return 1
+    gw, best, proj = advice["gw"], advice["best"], advice["proj"]
+    cap, vice = advice["your_captain"], advice["your_vice"]
+    cur_score = advice["your_score"]
+    span = "GW%d" % gw if a.horizon == 1 else f"GW{gw}-{gw + a.horizon - 1}"
 
     J.record_advice("lineup", gw, {
         "xi": [p["id"] for p in best.xi], "bench": [p["id"] for p in best.bench],
         "captain": best.captain["id"], "vice": best.vice["id"] if best.vice else None})
 
-    # ---- your picks, scored the same way the model scores its own
-    xi_ids = [p["element"] for p in picks if p["position"] <= 11]
-    cap = next((p["element"] for p in picks if p.get("is_captain")), None)
-    vice = next((p["element"] for p in picks if p.get("is_vice_captain")), None)
-    cur_score = picks_score(picks, proj, el)
-    cur_score1 = picks_score(picks, proj1, el)
-    legal = picks_shape(picks, el) in S.FORMATIONS
-
     print(f"snapshot: picks updated {(updated or '?')[:16]} | scoring {span}")
     print(f"projected: model {best.score:.2f}  |  your picks {cur_score:.2f}  "
           f"|  gap {best.score - cur_score:+.2f}"
-          + ("" if legal else "   (your XI is not a legal formation)"))
+          + ("" if advice["legal"] else "   (your XI is not a legal formation)"))
 
     # ---- swapping into the XI
-    model_ids = {p["id"] for p in best.xi}
-    outs = [p for p in picks if p["position"] <= 11 and p["element"] not in model_ids]
-    ins = [p for p in best.xi if p["id"] not in set(xi_ids)]
-    outs.sort(key=lambda p: -proj.get(p["element"], 0.0))
-    ins.sort(key=lambda p: -p["proj"])
+    outs, ins = advice["swaps_out"], advice["swaps_in"]
+
+    def cell(ids, n):
+        if n >= len(ids):
+            return ""
+        e = el[ids[n]]
+        return (f"{e['web_name']:<14}{POS[e['element_type']]:<4}"
+                f"{proj.get(ids[n], 0.0):>6.2f}")
 
     if outs or ins:
         print("\nswaps:")
         for n in range(max(len(outs), len(ins))):
-            left = (f"{el[outs[n]['element']]['web_name']:<14}"
-                    f"{POS[el[outs[n]['element']]['element_type']]:<4}"
-                    f"{proj.get(outs[n]['element'], 0.0):>6.2f}") if n < len(outs) else ""
-            right = (f"{el[ins[n]['id']]['web_name']:<14}"
-                     f"{POS[el[ins[n]['id']]['element_type']]:<4}"
-                     f"{ins[n]['proj']:>6.2f}") if n < len(ins) else ""
+            left, right = cell(outs, n), cell(ins, n)
             if left and right:
                 print(f"  OUT {left}   ->   IN {right}")
             elif left:
@@ -169,7 +193,7 @@ def main():
         print(f"\ncaptain: {el[best.captain['id']]['web_name']} -- already correct")
 
     # ---- bench order
-    cur_bench = [p["element"] for p in picks if p["position"] > 11]
+    cur_bench = advice["bench_now"]
     order = [p["id"] for p in best.bench]
     if cur_bench != order:
         print("\nbench order (autosub priority):")
@@ -203,11 +227,10 @@ def main():
               f"unless you disagree with the news.")
 
     if a.horizon > 1 and abs(best.score - cur_score) > 0.05:
-        best1 = (sum(proj1.get(p["id"], 0.0) for p in best.xi)
-                 + proj1.get(best.captain["id"], 0.0))
         print(f"\ngap over {span}: {best.score - cur_score:+.2f} total, "
               f"{(best.score - cur_score) / a.horizon:+.2f}/GW")
-        print(f"gap in GW{gw} alone: {best1 - cur_score1:+.2f}")
+        print(f"gap in GW{gw} alone: "
+              f"{advice['model_score_gw'] - advice['your_score_gw']:+.2f}")
 
     print("\nthis is free -- no transfer, no hit. Change the picks in the app, "
           "then\nre-download and run ./weekly install so the snapshot matches.")

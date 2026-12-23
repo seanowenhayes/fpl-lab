@@ -2,5 +2,8 @@
 numpy==2.4.1
 scipy==1.17.0
 pandas==2.3.3
+# The dashboard (./weekly ui):
+streamlit==1.61.1
+plotly==6.9.0
 # Only research/xg_vs_market.py needs this one:
 # scikit-learn==1.8.0
