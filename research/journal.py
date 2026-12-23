@@ -177,20 +177,57 @@ def entry_picks(con, entry, gw):
     return body
 
 
+DECISIONS = ("xi", "captain", "moves")          # each has a `your_` twin in a review
+
+
+def deadlines(db, finished=True):
+    """{gameweek: deadline} from `fpl.db`, finished ones only by default."""
+    return dict(db.execute("SELECT id, deadline_time FROM events "
+                           "WHERE finished = 1 OR ? ORDER BY id", (not finished,)))
+
+
+def advised(con):
+    """The gameweeks that have recorded advice, in order."""
+    return [g for (g,) in con.execute("SELECT DISTINCT gw FROM advice ORDER BY gw")]
+
+
+def reviews(con, db, gws, picks_of, transfers):
+    """`review()` for each of these finished gameweeks. ``picks_of(gw)`` gives
+    your public picks. Reads both databases and writes to neither."""
+    finished = deadlines(db)
+    pos_of = dict(db.execute("SELECT id, element_type FROM elements"))
+    rows = []
+    for g in gws:
+        actual = {i: (p, m) for i, p, m in db.execute(
+            "SELECT element_id, total_points, minutes FROM player_gw WHERE gw = ?", (g,))}
+        rows.append(review(con, g, finished[g], actual, pos_of, picks_of(g), transfers))
+    return rows
+
+
+def totals(rows):
+    """{decision: (advice, you, gameweeks)}, over the gameweeks that have both."""
+    out = {}
+    for r in rows:
+        for k in DECISIONS:
+            a, b = r.get(k), r.get(f"your_{k}")
+            if a is not None and b is not None:
+                x, y, n = out.get(k, (0, 0, 0))
+                out[k] = (x + a, y + b, n + 1)
+    return out
+
+
 def cmd_review(gw, everything):
     from projection import get
     with open(os.path.join(ROOT, ".fpl.json")) as fh:
         entry = json.load(fh)["entry_id"]
     db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     con = connect()
-    finished = dict(db.execute(
-        "SELECT id, deadline_time FROM events WHERE finished = 1 ORDER BY id"))
+    finished = deadlines(db)
     if not finished:
         print("no finished gameweek yet")
         return 1
     if everything:
-        gws = [g for (g,) in con.execute("SELECT DISTINCT gw FROM advice ORDER BY gw")
-               if g in finished]
+        gws = [g for g in advised(con) if g in finished]
     else:
         gws = [gw or max(finished)]
         if gws[0] not in finished:
@@ -202,37 +239,28 @@ def cmd_review(gw, everything):
               "each time you run it")
         return 0
 
-    pos_of = dict(db.execute("SELECT id, element_type FROM elements"))
     name = dict(db.execute("SELECT id, web_name FROM elements"))
-    transfers = get(f"/entry/{entry}/transfers/")
-    rows = []
-    for g in gws:
-        actual = {i: (p, m) for i, p, m in db.execute(
-            "SELECT element_id, total_points, minutes FROM player_gw WHERE gw = ?", (g,))}
-        rows.append(review(con, g, finished[g], actual, pos_of,
-                           entry_picks(con, entry, g), transfers))
+    rows = reviews(con, db, gws, lambda g: entry_picks(con, entry, g),
+                   get(f"/entry/{entry}/transfers/"))
 
     def cell(v):
         return f"{v:>7}" if v is not None else f"{'-':>7}"
     print(f"{'':<6}{'XI':>14}{'captain bonus':>16}{'transfers net':>16}")
     print(f"{'GW':<6}" + f"{'advice':>8}{'you':>6}" * 3 + "  notes")
-    total = {}
     for r in rows:
         line = f"{r['gw']:<6}"
-        for a, b in (("xi", "your_xi"), ("captain", "your_captain"),
-                     ("moves", "your_moves")):
-            line += f" {cell(r.get(a))}{cell(r.get(b))[1:]}"
-            if r.get(a) is not None and r.get(b) is not None:
-                total[a] = total.get(a, 0) + r[a] - r[b]
+        for k in DECISIONS:
+            line += f" {cell(r.get(k))}{cell(r.get(f'your_{k}'))[1:]}"
         notes = [r["chip"]] if r["chip"] else []
         if "xi" not in r:
             notes.append("no lineup advice recorded")
         elif r["captain_id"] in name:
             notes.append(f"advised (C) {name[r['captain_id']]}")
         print(line + "  " + ", ".join(notes))
+    total = totals(rows)
     if total:
         print("\nadvice minus you: " + ", ".join(
-            f"{k} {v:+d}" for k, v in total.items()))
+            f"{k} {a - b:+d}" for k, (a, b, _) in total.items()))
     print("Lineup advice is for the squad you held when it was given, before any "
           "transfer.\nOne gameweek is mostly luck; read the running total "
           "(--all) after ten or more.")

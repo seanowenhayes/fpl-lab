@@ -239,19 +239,32 @@ def columns(x, values, hover, xlabel, unit, name=None):
     return fig.update_xaxes(showgrid=False, type="category")
 
 
-def lines(x, series, xlabel, unit, step=False, name=None, slots=(0, 1, 2)):
+def paired(x, series, xlabel, unit, name=None):
+    """Two or three bars side by side at each x. ``series`` is {name: values}."""
+    fig = go.Figure([go.Bar(x=x, y=values, name=label, hovertemplate="%{y}",
+                            marker_color=theme(name)["series"][k])
+                     for k, (label, values) in enumerate(series.items())])
+    style(fig, x=xlabel, y=unit, height=280, name=name)
+    fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.08,
+                      hovermode="x unified", legend=dict(y=1.02, yanchor="bottom"))
+    return fig.update_xaxes(showgrid=False, type="category")
+
+
+def lines(x, series, xlabel, unit, step=False, name=None, slots=(0, 1, 2), form=".2f"):
     """Lines over a shared x, compared at one hover. ``series`` is {name: values}.
 
-    ``slots`` are the colours, so a model keeps its own across charts."""
+    ``slots`` are the colours, so a model keeps its own across charts. ``form`` is
+    the d3 format of the values on hover."""
     t = theme(name)
     fig = go.Figure([go.Scatter(
         x=x, y=values, name=label, mode="lines+markers",
         line=dict(color=t["series"][slots[k]], width=2, shape="hv" if step else "linear",
                   dash=("solid", "dash", "dot")[k]),
-        marker_size=8, hovertemplate="%{y:.2f}") for k, (label, values)
+        marker_size=8, hovertemplate=f"%{{y:{form}}}") for k, (label, values)
         in enumerate(series.items())])
     style(fig, x=xlabel, y=unit, height=280, name=name)
-    return fig.update_layout(hovermode="x unified", showlegend=len(series) > 1)
+    return fig.update_layout(hovermode="x unified", showlegend=len(series) > 1,
+                             legend=dict(y=1.02, yanchor="bottom"))
 
 
 def calibration(groups, x, y, name=None, slots=(0, 1, 2)):
