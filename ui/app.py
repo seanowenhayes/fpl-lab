@@ -26,6 +26,8 @@ page = st.navigation([
             icon=":material/dashboard:", default=True),
     st.Page(os.path.join(HERE, "views", "team.py"), title="My team",
             icon=":material/groups:"),
+    st.Page(os.path.join(HERE, "views", "players.py"), title="Players",
+            icon=":material/person_search:"),
     TASKS,
     st.Page(os.path.join(HERE, "views", "status.py"), title="Status",
             icon=":material/monitor_heart:"),

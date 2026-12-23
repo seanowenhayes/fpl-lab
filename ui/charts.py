@@ -154,6 +154,74 @@ def heatmap(rows, columns, values, text, hover, unit, x="", y="", name=None):
     return fig.update_yaxes(showgrid=False, autorange="reversed", title_standoff=16)
 
 
-def show(fig, key=None):
+def scatter(groups, x, y, name=None):
+    """Points in up to three named groups, drawn in the order given.
+
+    Each group is (legend name, rows, highlighted). A row is a dict: ``id``,
+    ``x``, ``y``, ``hover`` and an optional ``label`` drawn beside the point.
+    ``id`` comes back as ``customdata[0]`` when the chart reports a selection.
+    A highlighted group is larger, so it does not rely on colour alone.
+    """
+    t = theme(name)
+    fig = go.Figure()
+    for k, (legend, rows, big) in enumerate(groups):
+        fig.add_trace(go.Scatter(
+            x=[r["x"] for r in rows], y=[r["y"] for r in rows], name=legend,
+            mode="markers+text", text=[r.get("label", "") for r in rows],
+            textposition="top center", textfont=dict(size=12, color=t["ink"]),
+            marker=dict(size=13 if big else 8, color=t["series"][k],
+                        symbol=("circle", "square", "diamond")[k],
+                        opacity=1.0 if big else 0.7,
+                        line=dict(color=t["surface"], width=1)),
+            unselected=dict(marker_opacity=1.0 if big else 0.7),
+            customdata=[[r["id"], r["hover"]] for r in rows],
+            hovertemplate="%{customdata[1]}<extra></extra>"))
+    style(fig, x=x, y=y, height=460, name=name)
+    return fig.update_layout(dragmode=False, legend=dict(itemclick=False,
+                                                         itemdoubleclick=False))
+
+
+def waterfall(labels, deltas, total, hover, unit, name=None):
+    """How ``deltas`` add up to ``total``: the first bar stands on zero, each
+    later one starts where the last ended, and the total is drawn in grey."""
+    t = theme(name)
+    fig = go.Figure(go.Waterfall(
+        x=labels + ["Final"], y=deltas + [total],
+        measure=["relative"] * len(deltas) + ["total"], width=0.6,
+        text=[f"{deltas[0]:.2f}"] + [f"{d:+.2f}" for d in deltas[1:]] + [f"{total:.2f}"],
+        textposition="outside", textfont_color=t["ink"], cliponaxis=False,
+        customdata=hover + [f"<b>Final</b><br>{total:.2f} {unit}"],
+        hovertemplate="%{customdata}<extra></extra>",
+        connector=dict(line=dict(color=t["axis"], width=1)),
+        increasing_marker_color=t["series"][0], decreasing_marker_color=t["series"][7],
+        totals_marker_color=t["muted"]))
+    style(fig, x="Step", y=unit.capitalize(), height=400, name=name)
+    return fig.update_xaxes(showgrid=False, type="category")
+
+
+def columns(x, values, hover, xlabel, unit, name=None):
+    """Vertical bars in the order given, for one measure over time."""
+    fig = go.Figure(go.Bar(
+        x=x, y=values, marker_color=theme(name)["series"][0], customdata=hover,
+        hovertemplate="%{customdata}<extra></extra>"))
+    style(fig, x=xlabel, y=unit, height=280, name=name)
+    return fig.update_xaxes(showgrid=False, type="category")
+
+
+def lines(x, series, xlabel, unit, step=False, name=None):
+    """Lines over a shared x, compared at one hover. ``series`` is {name: values}."""
+    t = theme(name)
+    fig = go.Figure([go.Scatter(
+        x=x, y=values, name=label, mode="lines+markers",
+        line=dict(color=t["series"][k], width=2, shape="hv" if step else "linear",
+                  dash=("solid", "dash", "dot")[k]),
+        marker_size=8, hovertemplate="%{y:.2f}") for k, (label, values)
+        in enumerate(series.items())])
+    style(fig, x=xlabel, y=unit, height=280, name=name)
+    return fig.update_layout(hovermode="x unified", showlegend=len(series) > 1)
+
+
+def show(fig, key=None, **kw):
     # theme=None: Streamlit's own theme would override the colours above
-    st.plotly_chart(fig, theme=None, key=key, config={"displayModeBar": False})
+    return st.plotly_chart(fig, theme=None, key=key, config={"displayModeBar": False},
+                           **kw)

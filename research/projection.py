@@ -322,17 +322,18 @@ def availability(e, on=None):
     return 1.0 if e.get("status", "a") == "a" else 0.0
 
 
-def project(boot, fixtures, gw):
-    """Return {element_id: projected points for gw}."""
-    rat, short = build_ratings(boot, fixtures)
+def project(boot, fixtures, gw, trace=None, xg=None):
+    """Return {element_id: projected points for gw}. ``trace``: see
+    :func:`project_with`. ``xg``: see :func:`build_ratings`."""
+    rat, short = build_ratings(boot, fixtures, xg)
     prior = prev_season_totals() if PREV_PRIOR else None
     return project_with(rat, short, boot["elements"], fixtures, gw,
                         prior_totals=prior,
-                        on=gameweek_clock(boot["events"], gw))
+                        on=gameweek_clock(boot["events"], gw), trace=trace)
 
 
 def project_with(rat, short, elements, fixtures, gw, team_games=None,
-                 prior_totals=None, params=None, on=None):
+                 prior_totals=None, params=None, on=None, trace=None):
     """Project one gameweek given ratings, team names and a player snapshot.
 
     Split out from :func:`project` so the backtest can feed it a *leak-free*
@@ -342,6 +343,11 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
     ``prior_totals`` ({id: (points, minutes)} last season) is used only when
     ``prev_prior`` is on. ``params`` defaults to :func:`current_params`.
     ``on`` is the deadline date when ``gw`` is beyond the next gameweek.
+
+    Pass a dict as ``trace`` to have it filled with how each projection was
+    reached: {element_id: {"why_zero", "steps", "final"}}. The steps' ``delta``
+    values add up to ``final``. ``why_zero`` is "blank" or "no minutes" for a
+    player who was never projected, and None otherwise.
     """
     q = params or current_params()
     by_team = gw_fixtures(fixtures, gw)
@@ -356,6 +362,9 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
             lam_for, lam_against = (lh, la) if home else (la, lh)
             per_fixture.append((tid, lam_for, lam_against, math.exp(-lam_against)))
     if not per_fixture:
+        if trace is not None:
+            trace.update((e["id"], {"why_zero": "blank", "steps": [], "final": 0.0})
+                         for e in elements)
         return {}, by_team, short, 0.0, 0.0, {}, {}
 
     # league reference levels, per fixture, computed from this gw's fixture set
@@ -372,13 +381,14 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
 
     # multiplier of every fixture relative to an average fixture, summed per
     # team so a double gameweek naturally doubles the base.
-    mult = {}
+    mult, each = {}, {}
     for tid, lam_for, _lam_against, p_cs in per_fixture:
         att = 1 + q.att_elasticity * (lam_for - mean_lam) / max(mean_lam, 0.5)
         dfn = 1 + q.cs_elasticity * (p_cs - mean_cs) / max(mean_cs, 0.05)
         att, dfn = max(0.70, min(1.40, att)), max(0.70, min(1.40, dfn))
         a, d = mult.get(tid, (0.0, 0.0))
         mult[tid] = (a + att, d + dfn)
+        each.setdefault(tid, []).append((att, dfn))
 
     # positional mean pts/90 for shrinkage
     by_pos = {}
@@ -400,6 +410,9 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
         tid = e["team"]
         if tid not in by_team or e["minutes"] <= 0:
             proj[e["id"]] = 0.0
+            if trace is not None:
+                trace[e["id"]] = {"why_zero": "blank" if tid not in by_team
+                                  else "no minutes", "steps": [], "final": 0.0}
             continue
         tg = max(team_games.get(tid, 1), 1)
         # expected minutes: observed mean, shrunk toward a squad-average prior
@@ -412,16 +425,48 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
         base = rate * exp_min / 90.0
         att_mult, def_mult = mult.get(tid, (1.0, 1.0))
         m = def_mult if e["element_type"] in (GK, DEF) else att_mult
-        pts = base * m
+        pts = before_form = base * m
         # Blend in the player's own recent form. The ratings/rate model is
         # smooth and slow; `form` is the last five gameweeks, so a player who
         # has just lost his place (or won one) is picked up immediately.
         # Deliberately *not* rescaled to a per-90 rate -- see FORM_BLEND.
         form = e.get("form")
-        if form not in (None, "") and q.form_blend and tg >= q.form_min_games:
+        blended = form not in (None, "") and q.form_blend and tg >= q.form_min_games
+        if blended:
             pts = (1.0 - q.form_blend) * pts + q.form_blend * float(form)
-        proj[e["id"]] = max(0.0, pts * availability(e, on))
+        chance = availability(e, on)
+        proj[e["id"]] = max(0.0, pts * chance)
+        if trace is not None:
+            games = [(opp, home) for opp, home in by_team[tid]
+                     if tid in short and opp in short]
+            trace[e["id"]] = _trace(
+                e, target, rate, exp_min, base,
+                [(opp, home, pair[0 if e["element_type"] not in (GK, DEF) else 1])
+                 for (opp, home), pair in zip(games, each.get(tid, []))],
+                before_form, float(form) if blended else None, q.form_blend, pts,
+                chance, proj[e["id"]])
     return proj, by_team, short, mean_cs, mean_lam, css, lams
+
+
+def _trace(e, target, rate, exp_min, base, games, before_form, form, form_blend,
+           pts, chance, final):
+    """One player's steps for :func:`project_with`, from the numbers it used.
+
+    The first game adjusts the average-fixture projection; each further game
+    adds a whole one. ``form`` is None when it was not blended in.
+    """
+    steps = [{"step": "rate", "delta": rate, "points": e["total_points"],
+              "minutes": e["minutes"], "target": target},
+             {"step": "minutes", "delta": base - rate, "expected": exp_min}]
+    for n, (opp, home, m) in enumerate(games):
+        steps.append({"step": "fixture", "delta": base * (m if n else m - 1.0),
+                      "opponent": opp, "home": home, "multiplier": m, "extra": n > 0})
+    steps += [{"step": "form", "delta": pts - before_form, "form": form,
+               "weight": form_blend if form is not None else 0.0},
+              {"step": "availability", "delta": pts * chance - pts, "chance": chance}]
+    if final != pts * chance:                    # a negative total is raised to zero
+        steps.append({"step": "floor", "delta": final - pts * chance})
+    return {"why_zero": None, "steps": steps, "final": final}
 
 
 def project_horizon(boot, fixtures, gws):
