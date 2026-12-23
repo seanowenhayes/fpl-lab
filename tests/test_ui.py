@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from unittest import mock
@@ -21,7 +22,7 @@ import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
 import week as W  # noqa: E402
-from ui import charts, data, jobs  # noqa: E402
+from ui import charts, data, jobs, parts  # noqa: E402
 
 for _name in ("streamlit.runtime.caching.cache_data_api",
               "streamlit.runtime.scriptrunner_utils.script_run_context"):
@@ -106,15 +107,17 @@ class World(unittest.TestCase):
     def path(self, name):
         return os.path.join(self.dir, name)
 
-    def run_app(self):
+    def run_app(self, view=None):
         at = AppTest.from_file(APP, default_timeout=30).run()
+        if view:
+            at.switch_page(f"views/{view}.py").run()
         self.assertFalse(at.exception, [e.value for e in at.exception])
         return at
 
 
 class TestStatusPage(World):
     def test_it_shows_the_season_and_the_account(self):
-        at = self.run_app()
+        at = self.run_app("status")
         got = {m.label: m.value for m in at.metric}
         self.assertEqual(got["Current gameweek"], "GW10")
         self.assertEqual(got["Next deadline"], "GW11")
@@ -126,14 +129,14 @@ class TestStatusPage(World):
 
     def test_a_missing_snapshot_leaves_the_rest_of_the_page(self):
         os.remove(self.snap)
-        at = self.run_app()
+        at = self.run_app("status")
         self.assertTrue(any("no snapshot" in w.value for w in at.warning))
         self.assertIn("Current gameweek", [m.label for m in at.metric])
         self.assertEqual(len(at.dataframe), 2)
 
     def test_a_missing_database_says_how_to_build_it(self):
         os.remove(self.path("fpl.db"))
-        at = self.run_app()
+        at = self.run_app("status")
         self.assertTrue(any("./weekly data" in w.value for w in at.warning))
         self.assertFalse(os.path.exists(self.path("fpl.db")), "reading created it")
 
@@ -141,8 +144,109 @@ class TestStatusPage(World):
         def down(path):
             raise OSError("offline")
         with mock.patch.object(P, "get", down):
-            at = self.run_app()
+            at = self.run_app("status")
         self.assertTrue(any("FPL API" in w.value for w in at.warning))
+
+
+class TestTeamPages(World):
+    """Overview and My team, against the functions the commands print from."""
+
+    def setUp(self):
+        super().setUp()
+        self.name = {e["id"]: e["web_name"] for e in self.boot["elements"]}
+        self.advice = L.advise(snapshot()["picks"], self.boot, self.fixtures)
+
+    def drawn(self, at, which=0):
+        """Player names on one pitch, from the chart the browser is sent."""
+        spec = json.loads(at.get("plotly_chart")[which].proto.spec)
+        return {t.split("<br>")[0].replace(" (C)", "").replace(" (V)", "")
+                for trace in spec["data"] if trace.get("hoverinfo") == "skip"
+                for t in trace["text"]}, json.dumps(spec)
+
+    def test_the_overview_matches_the_commands(self):
+        at = self.run_app()
+        got = {m.label: m.value for m in at.metric}
+        best = self.advice["best"]
+        self.assertEqual(got["Captain"], self.name[best.captain["id"]])
+        self.assertEqual((got["Bank"], got["Free transfers"], got["Chips left"]),
+                         ("£1.2m", "1", "1"))
+        self.assertIn("GW11 deadline", got)
+        names, spec = self.drawn(at)
+        self.assertEqual(names, {self.name[p["id"]] for p in best.xi + best.bench})
+        self.assertIn(f"{self.name[best.captain['id']]} (C)", spec)
+
+        case = PL.prepare(self.boot, self.fixtures)
+        el = {e["id"]: e for e in self.boot["elements"]}
+        said = PL.verdict(PL.solve(case)["weeks"][0], case["ft"], 0,
+                          PL.namer(self.boot), el)
+        self.assertTrue(any(said[1:] in m.value for m in at.markdown), said)
+
+    def test_my_team_shows_the_gap_and_every_player(self):
+        at = self.run_app("team")
+        got = {m.label: m.value for m in at.metric}
+        best, yours = self.advice["best"].score, self.advice["your_score"]
+        self.assertEqual(got, {"Your picks": f"{yours:.2f}", "Model's XI": f"{best:.2f}",
+                               "Gap": f"{best - yours:+.2f}"})
+        fifteen = {self.name[p["element"]] for p in snapshot()["picks"]}
+        self.assertEqual(self.drawn(at, 0)[0], fifteen)
+        self.assertEqual(self.drawn(at, 1)[0], fifteen)
+        self.assertEqual(len(at.dataframe[-1].value), 15)
+
+    def test_viewing_records_nothing(self):
+        with mock.patch.dict(os.environ, {"FPL_JOURNAL": "1"}), \
+                mock.patch.object(PL.J, "connect") as connect:
+            self.run_app()
+            self.run_app("team")
+        connect.assert_not_called()
+        self.assertEqual(data.coverage(data.JOURNAL_DB)["rows"].tolist(), [0])
+
+    def test_the_plan_is_solved_again_only_when_the_team_changes(self):
+        with mock.patch.object(PL, "solve", wraps=PL.solve) as solve:
+            self.run_app()
+            self.run_app()
+            self.assertEqual(solve.call_count, 1)
+            changed = snapshot()
+            changed["transfers"]["bank"] = 40
+            with open(self.snap, "w") as fh:
+                json.dump(changed, fh)
+            self.run_app()
+            self.assertEqual(solve.call_count, 2)
+
+    def test_the_solve_does_not_block_the_page(self):
+        """The solver may only finish once the rest of the page has been drawn."""
+        drawn, waited, show = threading.Event(), [], charts.show
+
+        def solve(case):
+            waited.append(drawn.wait(10))
+
+        def showing(*args, **kw):
+            show(*args, **kw)
+            drawn.set()
+        with mock.patch.object(PL, "solve", solve), \
+                mock.patch.object(charts, "show", showing):
+            at = self.run_app()
+        self.assertEqual(waited, [True])
+        self.assertTrue(any("no feasible plan" in w.value for w in at.warning))
+        self.assertIn("Captain", [m.label for m in at.metric])
+
+    def test_missing_data_is_a_message(self):
+        for e in self.boot["events"]:
+            e["is_next"] = False
+        for view in (None, "team"):
+            at = self.run_app(view)
+            self.assertTrue(any("season is over" in w.value for w in at.warning), view)
+        os.remove(self.path("fpl.db"))
+        self.assertTrue(any("does not exist" in w.value for w in self.run_app().warning))
+        os.remove(self.snap)
+        for view in (None, "team"):
+            at = self.run_app(view)
+            self.assertTrue(any("no snapshot" in w.value for w in at.warning), view)
+
+    def test_opponents_cover_double_and_blank_gameweeks(self):
+        games = [{"event": 5, "team_h": 1, "team_a": 2}, {"event": 5, "team_h": 3, "team_a": 1}]
+        got = parts.opponents(self.boot, games, 5)
+        self.assertEqual(got[1], "C02 (H), C03 (A)")
+        self.assertNotIn(4, got)
 
 
 class TestReadOnly(World):
@@ -197,6 +301,22 @@ class TestCharts(unittest.TestCase):
             self.assertEqual(list(fig.data[0].y), ["c", "a", "b"])
             self.assertEqual(fig.layout.xaxis.title.text, "Points")
             self.assertEqual(fig.layout.font.color, charts.THEMES[name]["ink"])
+
+    def test_a_pitch_marks_changes_and_a_grid_reads_top_down(self):
+        who = [{"pos": min(k // 3 + 1, 4), "label": f"P{k}", "under": "", "value": 1.0,
+                "hover": "", "changed": k == 5} for k in range(11)]
+        for name in charts.THEMES:
+            fig = charts.pitch(who, [], "Swapped", name=name)
+            self.assertEqual([t.name for t in fig.data if t.showlegend],
+                             ["Same place", "Swapped"])
+            self.assertTrue(fig.layout.showlegend)
+            grid = charts.heatmap(["a"], ["GW1"], [[1.0]], [["1"]], [[""]], "Points",
+                                  x="Gameweek", y="Player", name=name)
+            self.assertEqual(grid.layout.yaxis.autorange, "reversed")
+        light, dark = charts.sequential("light"), charts.sequential("dark")
+        self.assertEqual([charts.ink_on(v, 1, s) for s in (light, dark) for v in (0, 1)],
+                         ["#000000", "#ffffff", "#ffffff", "#000000"])
+        self.assertFalse(charts.pitch(who[:5], []).layout.showlegend)
 
 
 if __name__ == "__main__":

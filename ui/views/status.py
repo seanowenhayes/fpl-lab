@@ -4,18 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 import week as W
-from ui import charts, data
-
-CHIPS = {"wildcard": "Wildcard", "freehit": "Free Hit",
-         "bboost": "Bench Boost", "3xc": "Triple Captain"}
-
-
-def section(render):
-    """Draw one part of the page. Missing data stops that part, not the page."""
-    try:
-        render()
-    except data.Unavailable as e:
-        st.warning(str(e), icon=":material/database_off:")
+from ui import charts, data, parts
 
 
 def season():
@@ -42,16 +31,12 @@ def account():
     b.metric("Squad value", f"£{s['value'] / 10:.1f}m")
     c.metric("Free transfers", s["free_transfers"])
     d.metric("Snapshot age", W.fmt_delta(s["age"]))
-    if s["stale"]:
-        st.warning("This snapshot is over a day old. Run ./weekly refresh, then "
-                   "./weekly install, before acting on it.", icon=":material/schedule:")
+    parts.stale_warning(s)
 
     boot = data.bootstrap()
     nxt = W.gameweek_status(boot)["next"]
-    held = W.held_chips(s["snapshot"], boot, nxt["id"] if nxt else 38)
     st.markdown("**Chips left:** " + (", ".join(
-        CHIPS.get(k, k) + ("" if v == "available" else " (blocked this gameweek)")
-        for k, v in held.items()) or "none"))
+        parts.chips_left(s["snapshot"], boot, nxt["id"] if nxt else 38)) or "none"))
     if nxt:
         squad(s["snapshot"], boot, nxt["id"])
 
@@ -85,13 +70,13 @@ def databases():
         with col:
             st.markdown(f"**{name}**")
             st.caption(note)
-            section(lambda path=path: st.dataframe(
+            parts.section(lambda path=path: st.dataframe(
                 data.coverage(path), hide_index=True, column_config={
                     "table": "Table",
                     "rows": st.column_config.NumberColumn("Rows", format="localized")}))
 
 
 st.title("Status")
-section(season)
-section(account)
-section(databases)
+parts.section(season)
+parts.section(account)
+parts.section(databases)

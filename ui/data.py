@@ -18,6 +18,8 @@ RESEARCH = os.path.join(ROOT, "research")
 if RESEARCH not in sys.path:
     sys.path.insert(0, RESEARCH)
 
+import lineup as L  # noqa: E402
+import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
 from ui import jobs  # noqa: E402
@@ -104,6 +106,45 @@ def snapshot():
     if got is None:
         raise Unavailable("There is no snapshot of your team yet. Run ./weekly refresh, "
                           "then ./weekly install.")
+    return got
+
+
+def next_gameweek():
+    """The next gameweek's bootstrap entry, or raise `Unavailable`."""
+    nxt = next((e for e in bootstrap()["events"] if e["is_next"]), None)
+    if nxt is None:
+        raise Unavailable("The season is over, so there is no gameweek to plan for.")
+    return nxt
+
+
+def lineup():
+    """`lineup.advise()` for your snapshot, as `./weekly lineup` runs it."""
+    picks = sorted(snapshot()["snapshot"]["picks"], key=lambda p: p["position"])
+    got = L.advise(picks, bootstrap(), fixtures(), gw=next_gameweek()["id"])
+    if got is None:
+        raise Unavailable("Your squad cannot field a legal XI, so there is no advice.")
+    return got
+
+
+def plan_case():
+    """What the planner solves, with each player's projection by gameweek. Fast."""
+    snapshot()                  # without one, the planner reads the public picks
+    return PL.prepare(bootstrap(), fixtures(), gw=next_gameweek()["id"])
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _solve(case):
+    return PL.solve(case)
+
+
+def plan(case):
+    """`planner.solve()`, as `./weekly plan` runs it. Slow the first time.
+
+    Cached on everything the solver is given, so a new snapshot, price or
+    projection is solved again and anything else is not."""
+    got = _solve(case)
+    if got is None:
+        raise Unavailable("The planner found no feasible plan for your squad.")
     return got
 
 

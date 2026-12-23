@@ -186,6 +186,13 @@ def candidate_pool(elements, proj_mean, squad, per_pos=40):
     return keep
 
 
+def namer(boot):
+    """A function from element id to "Player (CLUB)"."""
+    el = {e["id"]: e for e in boot["elements"]}
+    short = {t["id"]: t["short_name"] for t in boot["teams"]}
+    return lambda i: f"{el[i]['web_name']} ({short[el[i]['team']]})"
+
+
 def verdict(week, ft, max_hits, name, el):
     """This week's instruction in one line."""
     if week["in"]:
@@ -257,7 +264,7 @@ def main():
     boot = P.get("/bootstrap-static/")
     fixtures = P.get("/fixtures/")
     el = {e["id"]: e for e in boot["elements"]}
-    short = {t["id"]: t["short_name"] for t in boot["teams"]}
+    name = namer(boot)
 
     case = prepare(boot, fixtures, a.gw, a.horizon, a.pool)
     gw, gws, ft0 = case["gw"], case["gws"], case["ft"]
@@ -271,9 +278,6 @@ def main():
     if best is None:
         print("no feasible plan", file=sys.stderr)
         return 1
-
-    def name(i):
-        return f"{el[i]['web_name']} ({short[el[i]['team']]})"
 
     print(f"\n{'GW':<5}{'FT':>4}{'hits':>6}{'XI pts':>8}{'hold':>7}  moves / captain")
     for t, (wk, hw) in enumerate(zip(best["weeks"], best["hold_weeks"])):
