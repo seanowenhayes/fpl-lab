@@ -1,6 +1,8 @@
 """The dashboard's entry point: navigation only. Start it with `./weekly ui`.
 
-Add a page by writing `ui/pages/<name>.py` and listing it here.
+Add a page by writing `ui/views/<name>.py` and listing it here.
+The folder must not be called `pages`: Streamlit would then open those files
+directly, without this one, when one is the first address visited after a start.
 """
 from __future__ import annotations
 
@@ -12,14 +14,34 @@ import streamlit as st
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [p for p in (os.path.dirname(HERE),) if p not in sys.path]
 
-from ui import data  # noqa: E402
+from ui import data, jobs  # noqa: E402
 
 st.set_page_config(page_title="FPL workspace", page_icon="⚽", layout="wide")
 
+TASKS = st.Page(os.path.join(HERE, "views", "tasks.py"), title="Tasks",
+                icon=":material/play_circle:")
 page = st.navigation([
-    st.Page(os.path.join(HERE, "pages", "status.py"), title="Status",
+    st.Page(os.path.join(HERE, "views", "status.py"), title="Status",
             icon=":material/monitor_heart:", default=True),
+    TASKS,
 ])
+
+
+@st.fragment(run_every=2)
+def wait_for_rebuild():
+    """Stands in for a page while its tables are dropped, then brings it back.
+
+    A page read now would not only fail: with no xG in fpl.db, projections
+    quietly fall back to goals and show different numbers."""
+    job = jobs.rebuilding()
+    if job is None:
+        st.rerun()
+    st.info(f"Rebuilding: {job['label']} is replacing the tables in fpl.db. "
+            "This page returns when it finishes.", icon=":material/database:")
+    st.page_link(TASKS, label="Watch it on the Tasks page")
+
+
+data.forget_old_reads()
 
 with st.sidebar:
     if st.button("Reload data", icon=":material/refresh:", width="stretch",
@@ -27,7 +49,14 @@ with st.sidebar:
                       "rebuild anything."):
         data.refresh()
 
-try:
-    page.run()
-except data.Unavailable as e:
-    st.warning(str(e), icon=":material/database_off:")
+if page is not TASKS and jobs.rebuilding():
+    wait_for_rebuild()
+else:
+    if page is not TASKS and data.half_built():
+        st.warning("fpl.db is empty, so its last rebuild did not finish and projections "
+                   "here may be wrong. Run Rebuild data on the Tasks page, or "
+                   "./weekly data.", icon=":material/database_off:")
+    try:
+        page.run()
+    except data.Unavailable as e:
+        st.warning(str(e), icon=":material/database_off:")
