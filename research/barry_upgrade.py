@@ -19,9 +19,40 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import projection as F
-from projection import (get, project_horizon, load_squad, sell_price,
-                             best_xi)
+import squad as S
+from projection import get, project_horizon, load_squad
+
+
+def scan(boot, fixtures, state, target=None, horizon=8):
+    """Every affordable replacement for one of your players, best first. Fast.
+
+    ``state`` is what `load_squad` returns. ``target`` is an element id and
+    defaults to your weakest player by projection. Each entry of ``rows`` is
+    (points gained per gameweek, element id, extra cost in 0.1m).
+    """
+    gw = next(e["id"] for e in boot["events"] if e["is_next"])
+    el = {e["id"]: e for e in boot["elements"]}
+    squad, bank, _purchases, _meta = state
+    proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + horizon)))
+    pos = {i: e["element_type"] for i, e in el.items()}
+    if target is None:
+        target = min(squad, key=lambda i: proj.get(i, 0.0))
+    budget = el[target]["now_cost"] + bank
+
+    keep = [x for x in squad if x != target]
+    clubs = {}
+    for x in keep:
+        clubs[el[x]["team"]] = clubs.get(el[x]["team"], 0) + 1
+    base = S.score_ids(squad, proj, pos)
+    rows = []
+    for c, e in el.items():
+        if (pos[c] != pos[target] or c in squad or e["now_cost"] > budget
+                or proj[c] <= 0 or clubs.get(e["team"], 0) >= 3):
+            continue
+        rows.append((S.score_ids(keep + [c], proj, pos) - base, c,
+                     e["now_cost"] - el[target]["now_cost"]))
+    rows = sorted((r for r in rows if r[0] > 0.005), reverse=True)
+    return {"gw": gw, "target": target, "budget": budget, "proj": proj, "rows": rows}
 
 
 def main():
@@ -34,63 +65,31 @@ def main():
 
     boot = get("/bootstrap-static/")
     fixtures = get("/fixtures/")
-    gw = next(e["id"] for e in boot["events"] if e["is_next"])
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
 
     entry = json.load(open(os.path.join(os.path.dirname(HERE), ".fpl.json")))["entry_id"]
-    squad, bank, purchases, meta = load_squad(entry)
-    selling = meta.get("selling") or {}
-
-    def sell_of(i):
-        return selling.get(i) or sell_price(el[i]["now_cost"], purchases.get(i))
-
-    F._IDX = {e["id"]: e["element_type"] for e in boot["elements"]}
-
-    proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + a.horizon)))
+    state = load_squad(entry)
+    squad, bank = state[0], state[1]
 
     # ---- the live squad, no phantom transfers
-    post = list(squad)
+    target = None
     if a.player:
         target = next((i for i in squad if el[i]["web_name"].lower() == a.player.lower()), None)
         if target is None:
             print(f"{a.player!r} is not in your squad", file=sys.stderr)
             return 1
-    else:
-        target = min(squad, key=lambda i: proj.get(i, 0.0))
+    got = scan(boot, fixtures, state, target, a.horizon)
+    target, rows = got["target"], got["rows"]
 
     name = el[target]["web_name"]
-    pos = el[target]["element_type"]
     print(f"squad £{sum(el[i]['now_cost'] for i in squad)/10:.1f}m + bank "
           f"£{bank/10:.1f}m | target: {name} (weakest by projection)")
     print(f"{name}: £{el[target]['now_cost']/10:.1f}m  {el[target]['total_points']}pts  "
           f"{el[target]['minutes']}min  {el[target]['starts']}starts  "
           f"{el[target]['total_points']/max(el[target]['minutes'],1)*90:.2f}pts/90\n")
 
-    budget = el[target]["now_cost"] + bank
-    print(f"budget for a replacement: £{budget/10:.1f}m\n")
-
-    clubs = {}
-    for x in post:
-        if x != target:
-            clubs[el[x]["team"]] = clubs.get(el[x]["team"], 0) + 1
-    taken = set(post)
-
-    base_xi = best_xi([x for x in post if x], proj)
-
-    cands = [e["id"] for e in boot["elements"]
-             if e["element_type"] == pos and e["id"] not in taken
-             and e["now_cost"] <= budget and proj[e["id"]] > 0]
-    rows = []
-    for c in cands:
-        ids = [x for x in post if x != target] + [c]
-        cl = dict(clubs)
-        cl[el[c]["team"]] = cl.get(el[c]["team"], 0) + 1
-        if max(cl.values()) > 3:
-            continue
-        rows.append((best_xi(ids, proj) - base_xi, c, el[c]["now_cost"] - el[target]["now_cost"]))
-    rows = [r for r in rows if r[0] > 0.005]
-    rows.sort(reverse=True)
+    print(f"budget for a replacement: £{got['budget']/10:.1f}m\n")
 
     if not rows:
         print(f"  nothing affordable gains points -> keep {name}\n")

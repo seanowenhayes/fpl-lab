@@ -18,11 +18,16 @@ RESEARCH = os.path.join(ROOT, "research")
 if RESEARCH not in sys.path:
     sys.path.insert(0, RESEARCH)
 
+import barry_upgrade as B  # noqa: E402
+import chip_calendar as CC  # noqa: E402
+import chips as C  # noqa: E402
 import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
+import transfers as T  # noqa: E402
 import week as W  # noqa: E402
+import wildcard as WC  # noqa: E402
 from ui import jobs  # noqa: E402
 
 FPL_DB = os.path.join(ROOT, "fpl.db")
@@ -269,26 +274,89 @@ def recorded(element, gw):
     return got
 
 
-def plan_case():
+def squad_state():
+    """`projection.load_squad()` for your snapshot, or raise `Unavailable`."""
+    snapshot()                  # without one, load_squad reads the public picks
+    return P.load_squad(None)
+
+
+def plan_case(horizon=5):
     """What the planner solves, with each player's projection by gameweek. Fast."""
     snapshot()                  # without one, the planner reads the public picks
-    return PL.prepare(bootstrap(), fixtures(), gw=next_gameweek()["id"])
+    return PL.prepare(bootstrap(), fixtures(), gw=next_gameweek()["id"], horizon=horizon)
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
-def _solve(case):
-    return PL.solve(case)
+def _solve(case, max_hits):
+    return PL.solve(case, max_hits=max_hits)
 
 
-def plan(case):
+def plan(case, max_hits=0):
     """`planner.solve()`, as `./weekly plan` runs it. Slow the first time.
 
     Cached on everything the solver is given, so a new snapshot, price or
     projection is solved again and anything else is not."""
-    got = _solve(case)
+    got = _solve(case, max_hits)
     if got is None:
         raise Unavailable("The planner found no feasible plan for your squad.")
     return got
+
+
+# Each search below works like the plan: a fast function gathers a case, and the
+# slow one is cached on everything in it.
+def move_case(horizon=4):
+    return T.prepare(bootstrap(), fixtures(), squad_state(), next_gameweek()["id"], horizon)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def moves(case):
+    """`transfers.search()`, as `./weekly moves` runs it."""
+    return T.search(case)
+
+
+def chip_sets():
+    """[(first, last)]: the gameweeks left in each chip set, the current one first."""
+    boot, gw = bootstrap(), next_gameweek()["id"]
+    last, out = max(e["id"] for e in boot["events"]), []
+    while gw <= last:
+        end = min(C.window_end(boot["chips"], gw), last)
+        out.append((gw, end))
+        gw = end + 1
+    return out
+
+
+def chip_case(start, end):
+    return CC.prepare(bootstrap(), fixtures(), squad_state(), start, end)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def chip_calendar(case):
+    """`chip_calendar.calendar()`, as `./weekly chips` runs it."""
+    return CC.calendar(case)
+
+
+def wildcard_case(horizon=4):
+    return WC.prepare(bootstrap(), fixtures(), squad_state(), next_gameweek()["id"],
+                      horizon)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _wildcard(case):
+    return WC.search(case)
+
+
+def wildcard(case):
+    """`wildcard.search()`, as `./weekly wildcard` runs it."""
+    got = _wildcard(case)
+    if got is None:
+        raise Unavailable("No legal squad fits your budget.")
+    return got
+
+
+def upgrades(target=None, horizon=8):
+    """`barry_upgrade.scan()`, as `./weekly bench` runs it. Fast."""
+    next_gameweek()
+    return B.scan(bootstrap(), fixtures(), squad_state(), target, horizon)
 
 
 def coverage(path=None):

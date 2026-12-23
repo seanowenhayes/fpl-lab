@@ -85,20 +85,20 @@ def ranked_bars(labels, values, unit, hover=None, name=None):
     return fig.update_yaxes(showgrid=False)
 
 
-def pitch(players, bench, changed="Changed", name=None):
+def pitch(players, bench, changed="Changed", name=None, same="Same place"):
     """A starting XI in rows, goalkeeper at the top, with the bench below.
 
     Each player is a dict: ``pos`` (1 to 4), ``label``, ``under`` (a second
     line), ``value``, ``hover`` and ``changed``. Changed players get another
-    colour and a square, and ``changed`` names them in the legend. The bench is
-    drawn in the order given.
+    colour and a square. ``changed`` and ``same`` name the two groups in the
+    legend. The bench is drawn in the order given.
     """
     t = theme(name)
     rows = [[p for p in players if p["pos"] == pos] for pos in (1, 2, 3, 4)] + [bench]
     spots = [(p, (k + 1) / (len(row) + 1), -y - (0.3 if y == 4 else 0))
              for y, row in enumerate(rows) for k, p in enumerate(row)]
     fig = go.Figure()
-    for flag, colour, symbol, legend in ((False, t["series"][0], "circle", "Same place"),
+    for flag, colour, symbol, legend in ((False, t["series"][0], "circle", same),
                                          (True, t["series"][1], "square", changed)):
         mine = [s for s in spots if bool(s[0].get("changed")) == flag]
         if not mine:
