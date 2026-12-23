@@ -40,6 +40,9 @@ def rows_for(gws, proj):
 
 
 def filters(rows, gws):
+    # other pages link here with ?club=<short name>, which then acts as a normal filter
+    if st.query_params.get("club") in {r["team"] for r in rows}:
+        st.session_state["clubs"] = [st.query_params.pop("club")]
     bar = st.container(horizontal=True, vertical_alignment="bottom")
     with bar:
         when = st.segmented_control(

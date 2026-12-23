@@ -139,17 +139,29 @@ def ink_on(value, top, scale):
     return "#000000" if 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 else "#ffffff"
 
 
-def heatmap(rows, columns, values, text, hover, unit, x="", y="", name=None):
-    """A labelled grid of magnitudes, first row on top."""
-    scale, top = sequential(name), max((v for row in values for v in row), default=0) or 1
-    text = [[f"<span style='color:{ink_on(v, top, scale)}'>{s}</span>"
+def heatmap(rows, columns, values, text, hover, unit, x="", y="", name=None,
+            span=None, scale=None, ticks=None):
+    """A labelled grid, first row on top. A value of None is drawn as an empty cell.
+
+    It shows magnitudes from zero unless given a ``span`` (lowest, highest) and
+    ``scale``. ``ticks`` is a d3 format for the colour bar, such as ".0%"."""
+    scale = scale or sequential(name)
+    low, top = span or (0, max((v for row in values for v in row if v is not None),
+                               default=0) or 1)
+    empty = [dict(x=c, y=r, text=s, showarrow=False, font_color=theme(name)["muted"],
+                  font_size=12) for r, row, words in zip(rows, values, text)
+             for c, v, s in zip(columns, row, words) if v is None]
+    text = [["" if v is None else
+             f"<span style='color:{ink_on(v - low, top - low, scale)}'>{s}</span>"
              for v, s in zip(row, words)] for row, words in zip(values, text)]
     fig = go.Figure(go.Heatmap(
         x=columns, y=rows, z=values, text=text, customdata=hover,
         texttemplate="%{text}", textfont_size=12, hovertemplate="%{customdata}<extra></extra>",
-        colorscale=scale, zmin=0, zmax=top, xgap=2, ygap=2,
-        colorbar=dict(title=dict(text=unit, side="right"), outlinewidth=0, thickness=12)))
+        colorscale=scale, zmin=low, zmax=top, xgap=2, ygap=2,
+        colorbar=dict(title=dict(text=unit, side="right"), outlinewidth=0, thickness=12,
+                      tickformat=ticks)))
     style(fig, x=x, y=y, height=90 + 40 * len(rows), name=name)
+    fig.update_layout(annotations=empty)
     fig.update_xaxes(showgrid=False, side="top")
     return fig.update_yaxes(showgrid=False, autorange="reversed", title_standoff=16)
 
@@ -179,6 +191,25 @@ def scatter(groups, x, y, name=None):
     style(fig, x=x, y=y, height=460, name=name)
     return fig.update_layout(dragmode=False, legend=dict(itemclick=False,
                                                          itemdoubleclick=False))
+
+
+def ratings(groups, x, y, name=None):
+    """A `scatter` of two ratings where 1 is average and a lower ``y`` is better,
+    so the best corner is top right."""
+    t = theme(name)
+    fig = scatter(groups, x, y, name=name)
+    dots = [r for _, rows, _ in groups for r in rows]
+
+    def crowded(r):
+        """Another point sits just above, where the label would go."""
+        return any(o is not r and abs(o["x"] - r["x"]) < 0.04
+                   and 0 <= r["y"] - o["y"] < 0.07 for o in dots)
+    for trace, (_, rows, _) in zip(fig.data, groups):
+        trace.textposition = ["bottom center" if crowded(r) else "top center"
+                              for r in rows]
+    for line in (fig.add_vline, fig.add_hline):
+        line(1, line=dict(color=t["axis"], width=1, dash="dot"), layer="below")
+    return fig.update_yaxes(autorange="reversed")
 
 
 def waterfall(labels, deltas, total, hover, unit, name=None):
