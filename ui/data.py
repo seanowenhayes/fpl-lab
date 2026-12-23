@@ -22,6 +22,7 @@ import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
+import week as W  # noqa: E402
 from ui import jobs  # noqa: E402
 
 FPL_DB = os.path.join(ROOT, "fpl.db")
@@ -104,9 +105,25 @@ def snapshot():
     """`refresh_state.load_status()`, or raise `Unavailable`."""
     got = RS.load_status()
     if got is None:
-        raise Unavailable("There is no snapshot of your team yet. Run ./weekly refresh, "
-                          "then ./weekly install.")
+        raise Unavailable("There is no snapshot of your team yet. Visit the FPL site with "
+                          "the Chrome extension on, or run ./weekly refresh, then "
+                          "./weekly install.")
     return got
+
+
+def team_version():
+    """When the snapshot was last checked, and the rebuilds since. It changes when
+    a page should be drawn again."""
+    try:
+        checked = os.path.getmtime(RS.SNAPSHOT)
+    except FileNotFoundError:
+        checked = None
+    now = jobs.rebuilding()
+    return checked, now["id"] if now else None, jobs.last_rebuild()
+
+
+def age(seconds):
+    return "just now" if seconds < 60 else f"{W.fmt_delta(seconds)} ago"
 
 
 def next_gameweek():

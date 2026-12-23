@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>FPL workspace options</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; }
+  input { font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }
+  button { font: inherit; margin-top: .75rem; padding: .4rem 1rem; }
+</style>
+<h1>FPL workspace</h1>
+<p>Start the dashboard with <code>./weekly ui</code>. Then run this in the project
+  folder to copy its key:</p>
+<pre>pbcopy &lt; .fpl-receiver-key</pre>
+<form id="form">
+  <label for="key">Key</label>
+  <input id="key" type="password" autocomplete="off" required>
+  <button>Save and check</button>
+</form>
+<p id="result" role="status"></p>
+<script src="options.js"></script>
+</html>

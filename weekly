@@ -20,7 +20,7 @@ cd "$(dirname "$0")"
 
 case "${1:-}" in
   refresh|snippet) python3 research/refresh_state.py --snippet ;;
-  install)         python3 research/refresh_state.py --install
+  install)         python3 research/refresh_state.py --install "${2:-}"
                    python3 research/build_db.py ;;
   status)          python3 research/refresh_state.py --status ;;
   data)            python3 research/build_db.py
@@ -38,7 +38,8 @@ case "${1:-}" in
   ds)              shift || true
                    python3 research/ds_model.py "$@" ;;
   ui)              shift || true
-                   python3 -m streamlit run ui/app.py "$@" ;;
+                   # Streamlit, plus the receiver for the Chrome extension
+                   python3 -m ui.receiver "$@" ;;
   test)            python3 -m unittest discover -s tests ;;
   team|lineup|transfers|chips|bench|wildcard)
                    python3 research/week.py --only "$1" ;;

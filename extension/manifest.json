@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "FPL workspace",
+  "version": "1.0",
+  "description": "Sends your own FPL team to the dashboard on this Mac when you visit the FPL site.",
+  "minimum_chrome_version": "111",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtU3FOF7jkoYP4r9JNhRqTmhrF0xIDFpLOjtPOF8zaoWjLYN+N8uqoe39+P3LzRIH8Bew3oFte8V2GQe8wGi0h3AVo/HqWE+d+UIvHbY7oLKP62nYjDeAXJhdRvwh0h/dx3ClOkFxgLQTPlyEAE9b6nMqb8rSlwbW8v/kqpYJ9TFV5RG5IPvVON6VCb1KbvGpADT12U7SV/Dtr5mWfudfK7Vsky/2TD0j7SsuVLVN3HeGkijgmgcT+S243J/R0qaQrUw7sJy/6eslfp8gYyhbGPx2+5d/X1VV+anlL5Q1HrfcrPWBuzYYMdv8bggik2QS6uHdQawWJbdDOJrDYmUb8wIDAQAB",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1:18765/*"],
+  "background": { "service_worker": "background.js" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "action": { "default_title": "FPL workspace: open fantasy.premierleague.com to send your team" },
+  "content_scripts": [
+    {
+      "matches": ["https://fantasy.premierleague.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://fantasy.premierleague.com/*"],
+      "js": ["page.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

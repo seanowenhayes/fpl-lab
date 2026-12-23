@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 import streamlit as st
 
@@ -45,9 +46,19 @@ def wait_for_rebuild():
     st.page_link(TASKS, label="Watch it on the Tasks page")
 
 
+@st.fragment(run_every=5)
+def watch_team(seen):
+    """Redraw the page when the Chrome extension, or a job, changes the team."""
+    if data.team_version() != seen:
+        st.rerun()
+    if seen[0]:
+        st.caption(f"Team last checked {data.age(time.time() - seen[0])}")
+
+
 data.forget_old_reads()
 
 with st.sidebar:
+    watch_team(data.team_version())
     if st.button("Reload data", icon=":material/refresh:", width="stretch",
                  help="Read the databases and the FPL API again. This does not "
                       "rebuild anything."):
