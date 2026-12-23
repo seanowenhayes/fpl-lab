@@ -192,6 +192,22 @@ class TestTeamPages(World):
         self.assertEqual(self.drawn(at, 1)[0], fifteen)
         self.assertEqual(len(at.dataframe[-1].value), 15)
 
+    def test_team_scores_by_gameweek_match_the_lineup_command(self):
+        at = self.run_app("team")
+        rows = at.dataframe[0].value.set_index("Team")
+        want = {g: L.advise(snapshot()["picks"], self.boot, self.fixtures, gw=g)
+                for g in range(11, 16)}
+        for g, a in want.items():
+            self.assertAlmostEqual(rows.loc["Your picks", f"GW{g}"], a["your_score"])
+            self.assertAlmostEqual(rows.loc["Model's XI", f"GW{g}"], a["best"].score)
+        self.assertAlmostEqual(rows.loc["Model's XI", "Total"],
+                               sum(a["best"].score for a in want.values()))
+        at.segmented_control(key="team-gw").set_value(13).run()
+        self.assertFalse(at.exception)
+        got = {m.label: m.value for m in at.metric}
+        self.assertEqual(got["Your picks"], f"{want[13]['your_score']:.2f}")
+        self.assertEqual(got["Model's XI"], f"{want[13]['best'].score:.2f}")
+
     def test_viewing_records_nothing(self):
         with mock.patch.dict(os.environ, {"FPL_JOURNAL": "1"}), \
                 mock.patch.object(PL.J, "connect") as connect:
