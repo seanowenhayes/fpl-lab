@@ -27,25 +27,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import chips as C
+import planner as PL
 import projection as F
 import squad as S
 from projection import get, project, load_squad
 
 
-def best_free_squad(proj, el, budget, iterations=4000, seed=7):
+def best_free_squad(proj, el, budget):
     """Best legal 15 a Free Hit could own, then the best XI + captain from it.
 
     A Free Hit still has to name 15 players inside the budget, so the four bench
     slots cost money. Pricing an unconstrained XI overstates the chip.
 
-    The bench counts a little when choosing the squad, but not in the score
-    returned, so that it compares with your own XI.
+    The bench counts for nothing: the squad lasts one gameweek, and the score is
+    compared with your own XI. So the score is the most any squad could reach.
     """
     players = [{"id": i, "pos": el[i]["element_type"], "club": el[i]["team"],
                 "cost": el[i]["now_cost"], "proj": p}
                for i, p in proj.items() if p > 0]
-    squad, _ = S.optimise_squad(players, budget=budget, max_per_team=3,
-                                bench_weight=0.15, iterations=iterations, seed=seed)
+    squad = PL.best_squad(players, budget)
     xi = S.best_xi(squad)
     return (xi.score if xi else 0.0), [p["id"] for p in squad]
 
@@ -73,7 +73,7 @@ def prepare(boot, fixtures, state, start=None, end=None):
 
 
 def calendar(case):
-    """Score every gameweek for each chip still held. A Free Hit takes a while.
+    """Score every gameweek for each chip still held.
 
     ``rows`` has one entry per gameweek: ``tc`` is what a Triple Captain adds and
     ``fh`` what a Free Hit adds (None when that chip is gone). ``tc_rows`` and
@@ -90,7 +90,7 @@ def calendar(case):
                         for i in squad])
         mine = xi.score if xi else 0.0
         cap = xi.captain["id"] if xi else max(squad, key=lambda i: proj.get(i, 0.0))
-        free = (best_free_squad(proj, el, case["budget"], seed=1000 + gw)[0]
+        free = (best_free_squad(proj, el, case["budget"])[0]
                 if fh_live else None)
         rows.append({"gw": gw, "captain": cap, "mine": mine, "free": free,
                      "cap_p": proj.get(cap, 0.0),
