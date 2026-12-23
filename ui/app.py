@@ -21,9 +21,13 @@ st.set_page_config(page_title="FPL workspace", page_icon="⚽", layout="wide")
 TASKS = st.Page(os.path.join(HERE, "views", "tasks.py"), title="Tasks",
                 icon=":material/play_circle:")
 page = st.navigation([
-    st.Page(os.path.join(HERE, "views", "status.py"), title="Status",
-            icon=":material/monitor_heart:", default=True),
+    st.Page(os.path.join(HERE, "views", "overview.py"), title="Overview",
+            icon=":material/dashboard:", default=True),
+    st.Page(os.path.join(HERE, "views", "team.py"), title="My team",
+            icon=":material/groups:"),
     TASKS,
+    st.Page(os.path.join(HERE, "views", "status.py"), title="Status",
+            icon=":material/monitor_heart:"),
 ])
 
 
@@ -52,7 +56,11 @@ with st.sidebar:
 if page is not TASKS and jobs.rebuilding():
     wait_for_rebuild()
 else:
-    if page is not TASKS and data.half_built():
+    if page is not TASKS and not os.path.exists(data.FPL_DB):
+        st.warning("fpl.db does not exist yet, so projections here use goals instead of "
+                   "xG. Run Rebuild data on the Tasks page, or ./weekly data.",
+                   icon=":material/database_off:")
+    elif page is not TASKS and data.half_built():
         st.warning("fpl.db is empty, so its last rebuild did not finish and projections "
                    "here may be wrong. Run Rebuild data on the Tasks page, or "
                    "./weekly data.", icon=":material/database_off:")
