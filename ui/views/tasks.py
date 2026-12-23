@@ -69,9 +69,11 @@ def command(name, busy):
 
 
 def refresh_team(busy):
-    """FPL only answers a logged-in browser, so this part is by hand."""
+    """FPL only answers a logged-in browser: the extension's, or this by hand."""
     with st.container(border=True):
         st.markdown("**Refresh your team**")
+        st.caption("With the Chrome extension installed, visiting the FPL site does this "
+                   "for you. README.md explains the setup. By hand:")
         st.markdown(
             "1. Open [fantasy.premierleague.com](https://fantasy.premierleague.com) "
             "and log in.\n"
@@ -158,7 +160,7 @@ with left:
             if group == jobs.DATA:
                 refresh_team(bool(now))
             for name, cmd in jobs.COMMANDS.items():
-                if cmd.group == group and name != "install":
+                if cmd.group == group and cmd.button and name != "install":
                     command(name, bool(now))
 with right:
     refused = st.session_state.pop("refused", None)

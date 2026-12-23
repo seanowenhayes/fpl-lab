@@ -22,8 +22,9 @@ def section(render):
 
 def stale_warning(status):
     if status["stale"]:
-        st.warning("This snapshot is over a day old. Run ./weekly refresh, then "
-                   "./weekly install, before acting on it.", icon=":material/schedule:")
+        st.warning("This snapshot is over a day old. Before acting on it, visit the FPL "
+                   "site with the Chrome extension on, or run ./weekly refresh, then "
+                   "./weekly install.", icon=":material/schedule:")
 
 
 def chips_left(snap, boot, gw):

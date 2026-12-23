@@ -28,6 +28,7 @@ from datetime import datetime
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEEKLY = os.path.join(ROOT, "weekly")
 FOLDER = os.path.join(ROOT, "research", "cache", "ui")
+RECEIVED = os.path.join("research", "cache", "my-team-received.json")   # from ROOT
 KEEP = 50                       # finished jobs to remember
 POLL = 0.1                      # seconds between supervisor checks
 PATIENCE = 5                    # seconds a cancelled job gets before a firmer signal
@@ -98,6 +99,7 @@ class Command:
     args: tuple                 # what follows ./weekly
     options: tuple = ()
     rebuilds: bool = False      # drops tables in fpl.db while it runs
+    button: bool = True         # False: only the receiver starts it
 
 
 WEEK, DATA, EXPLORE, CHECK = "Every week", "Data", "Explore", "Check the model"
@@ -121,6 +123,9 @@ COMMANDS = {
     "install": Command("Install team", DATA, "Install the newest my-team.json from "
                        "Downloads, delete that download, and rebuild fpl.db.",
                        ("install",), rebuilds=True),
+    "received": Command("Install team from Chrome", DATA, "Install the team the Chrome "
+                        "extension sent, and rebuild fpl.db.", ("install", RECEIVED),
+                        rebuilds=True, button=False),
     "status": Command("Snapshot status", DATA, "The age and contents of your team "
                       "snapshot.", ("status",)),
     "plan": Command("Transfer plan", EXPLORE, "The transfer verdict with other settings. "
