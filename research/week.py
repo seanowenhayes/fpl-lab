@@ -153,8 +153,7 @@ def main():
         run("LINEUP -- apply the model's XI, armband and bench",
             ["research/lineup.py"])
     if only in (None, "transfers"):
-        run("TRANSFERS -- 1 premium vs 2 players",
-            ["research/transfers.py", "--top", "6"])
+        run("TRANSFERS -- the verdict", ["research/planner.py"])
     if only in (None, "chips"):
         run("CHIP CALENDAR", ["research/chip_calendar.py"])
     if only in (None, "bench"):

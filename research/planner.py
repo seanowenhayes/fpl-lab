@@ -3,7 +3,7 @@
 
     python3 research/planner.py                  # next 5 gameweeks
     python3 research/planner.py --horizon 6 --decay 0.85
-    python3 research/planner.py --max-hits 0     # never take a -4
+    python3 research/planner.py --max-hits 3     # allow -4s (they lose the replay)
 
 `transfers.py` and the decision replay look one gameweek at a time, so they
 cannot see that banking a free transfer this week buys two next week, or that a
@@ -21,11 +21,12 @@ horizon at once as a mixed-integer program, using the shipped projection
     objective          sum_t decay^t * (XI points + captain + bench_weight * bench)
                        - 4 * hits
 
-Untested choices, stated rather than hidden: `--decay` (default 0.9) discounts
-later gameweeks because their projections are noisier, and `--bench-weight`
-(0.1) values bench cover. Neither has been through the decision replay, which
-plans one week at a time and cannot score this yet. Treat the plan as a
-schedule to re-solve every week, and act only on this week's moves.
+This is the transfer verdict in `./weekly`. Re-solved every week and acting only
+on the first week's moves, it beat the one-week rule in the decision replay by
++1.76 pts/GW, 95% CI [+0.27, +3.30] (`decision_replay.py --policy one-week
+--policy planner`). `--decay` and `--bench-weight` are flat around their
+defaults. Hits are off because allowing them lost about 0.8 pts/GW. Later rows
+are a schedule to re-solve next week, not advice.
 """
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ from scipy.sparse import coo_matrix
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import journal as J  # noqa: E402
 import projection as P  # noqa: E402
 import squad as S  # noqa: E402
 
@@ -184,13 +186,29 @@ def candidate_pool(elements, proj_mean, squad, per_pos=40):
     return keep
 
 
+def verdict(week, ft, max_hits, name, el):
+    """This week's instruction in one line."""
+    if week["in"]:
+        def by_pos(ids):
+            return sorted(ids, key=lambda i: el[i]["element_type"])
+        moves = ", ".join(f"{name(o)} -> {name(i)}"
+                          for o, i in zip(by_pos(week["out"]), by_pos(week["in"])))
+        cost = f" for -{4 * week['hits']}" if week["hits"] else " (free)"
+        return moves + cost
+    if ft <= 0:
+        return "no transfer. None free, and hits are " + (
+            "off." if max_hits == 0 else "not worth it.")
+    return f"no transfer. Bank it ({min(ft + 1, FT_CAP)} free next week)."
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--horizon", type=int, default=5)
     ap.add_argument("--decay", type=float, default=0.9)
     ap.add_argument("--bench-weight", type=float, default=0.1)
-    ap.add_argument("--max-hits", type=int, default=None,
-                    help="cap on -4s per gameweek (default: none)")
+    ap.add_argument("--max-hits", type=int, default=0,
+                    help="-4s allowed per gameweek (default 0: taking them lost "
+                         "the decision replay)")
     ap.add_argument("--pool", type=int, default=40,
                     help="candidates per position besides your own players")
     ap.add_argument("--gw", type=int, default=None)
@@ -243,17 +261,12 @@ def main():
     print(f"\nplan {gain:.1f} vs hold {base:.1f} projected points over "
           f"{len(gws)} GWs, net of hits ({gain - base:+.1f})")
     first = best["weeks"][0]
-    if first["in"]:
-        print(f"this week: {len(first['in'])} transfer(s), "
-              f"{first['hits']} hit(s). Re-run next week before acting on later rows.")
-    elif ft0 == 0:
-        print("this week: no free transfer and no move worth a hit. Re-run next week.")
-    else:
-        print("this week: bank the free transfer. Re-run next week.")
+    J.record_advice("transfers", gw, {"in": first["in"], "out": first["out"],
+                                      "hits": first["hits"]})
+    print(f"\nVERDICT: {verdict(first, ft0, a.max_hits, name, el)}")
+    print("Only this week's row is advice; the rest is re-planned next week.")
     print("Captains are picked on mean projection, outfield only "
           "(squad.CAPTAIN_GK).")
-    print("Not validated by the decision replay yet; decay and bench weight are "
-          "untested guesses.")
     return 0
 
 

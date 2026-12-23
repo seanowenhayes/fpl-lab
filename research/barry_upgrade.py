@@ -115,7 +115,7 @@ def main():
           f"({int(be)+1} GWs to be net positive)")
     print(f"  cumulative over {a.horizon} GWs: +{g*a.horizon:.1f} gross, "
           f"net {g*a.horizon - a.hit:+.1f} after the hit")
-    print(f"  -> {'WORTH A HIT' if g*a.horizon > a.hit * 1.5 else 'NOT worth a hit; wait for a free transfer'}")
+    print("  -> for a free transfer only: hits lost the decision replay")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
-> **Read this first.** Replay and past-season numbers written before 2026-12-23
-> counted one match of each double gameweek. The corrected figures, and which
-> old claims they withdraw, are in the last section, "Double gameweeks were
-> half counted". Earlier sections are kept as the record of what was believed.
+> **Read this first.** Every decision-replay number written before 2026-12-23 is
+> wrong: the replay could make illegal transfers and counted one match of each
+> double gameweek. The corrected figures, and the claims they withdraw, are in
+> the last section, "The replay, corrected". Earlier sections are kept as the
+> record of what was believed.
 
 # Should we use prediction markets for FPL decisions?
 
@@ -768,58 +769,90 @@ has failed the decision test in this project.
 
 ---
 
-# Double gameweeks were half counted (2026-12-23)
+# The replay, corrected (2026-12-23)
 
-`player_gw_hist` has one row per match. `backtest_hist.build_cases` assigned
-actual points by (gameweek, player), so a player with two matches kept only the
-last one: 666 wrong actuals in the three xG seasons. That affected every score
-in `backtest_hist.py`, `decision_replay.py` and `ds_hist.py`. Inputs were never
-affected (season totals summed correctly), and the current season has had no
-doubles.
+Five faults, all in the scoring harness, none in the live model:
 
-Two more replay faults were found and fixed on the way:
-
+* **Illegal transfers.** `transfer_step` could sell a goalkeeper and buy a
+  forward, so replayed squads drifted off 2/5/5/3. This inflated every "with
+  transfers" number. `check_squad` now stops the replay on any illegal squad.
+* **Double gameweeks were half counted.** Actual points were keyed on
+  (gameweek, player) while the archive has a row per match: 666 wrong actuals
+  in the xG seasons.
 * **Clubs and positions came from the last season loaded**, so 2023-24 enforced
-  three-per-club on 2025-26 clubs. Each case now carries its own roster.
+  three-per-club on 2025-26 clubs.
+* **Players without a fixture were projected on form** by the harness. The live
+  model already gave them 0.
 * **The squad optimiser could give up when a legal squad existed**, by spending
-  on stars first and then hitting the club limit. It now falls back to the
-  cheapest legal squad and improves from there.
+  on stars and then hitting the club limit.
 
-## Corrected results
+## A less noisy replay
 
-| | model | last-3 | delta | 95% CI |
-|---|---|---|---|---|
-| with transfers, +1.5 | **57.12** | 52.71 | **+4.41** | [+1.70, +7.20] |
-| squad held all season | 45.67 | 44.94 | +0.72 | [-0.71, +2.12] |
+One squad per season is a sample of three, and its luck compounds: single-chain
+results moved by over 2 pts/GW on changes that should not matter. `--policy`
+runs five squads a season, opened at GW4, 8, 12, 16 and 20, and averages them
+per gameweek before comparing. All figures below use it, net of hits, over 105
+gameweeks. Intervals resample gameweeks, so read borderline ones as wider.
 
-Per season with transfers: +5.34, +1.86, +6.03 (holdout).
+## Results
 
-Forecasts, xG ratings, three seasons: RMSE 2.47, MAE 1.51, rho 0.556, top-10
-4.96, captain 7.03. Goals ratings, five seasons: RMSE 2.50, MAE 1.52, rho 0.557,
-top-10 5.05, captain 7.21. The model still beats last-3 and points per game at
-P=1.000 on both error measures.
+| policy | all | tuning seasons | 2025-26 holdout |
+|---|---|---|---|
+| last-3 averages, one-week rule | 53.40 | 54.78 | 50.64 |
+| one-week rule, +1.5 (the old replay rule) | 55.72 | 56.44 | 54.29 |
+| the same, using every banked transfer | 56.36 | 56.91 | 55.26 |
+| four-week mean, 0.25/GW (old `transfers.py`) | 56.16 | 56.68 | 55.10 |
+| **planner, no hits (shipped)** | **57.48** | **58.42** | **55.61** |
+| planner, hits allowed | - | 57.59 | 53.94 |
+
+* **The model against last-3**, same rule: +2.32, CI [-0.05, +4.73]; using every
+  banked transfer +2.96, CI [+0.55, +5.46]. Real, but smaller than the +3.61
+  this document used to claim.
+* **The planner against the one-week rule**: +1.76, CI [+0.27, +3.30]. On the
+  holdout alone +1.32, CI [-1.79, +4.41]: same direction, not conclusive.
+* **Hits lose** in both sets: -0.83 on the tuning seasons, -1.67 on the holdout.
+* Planner settings, tuning seasons only: decay 0.8 / 0.9 / 1.0 gives 58.23 /
+  58.42 / 58.39, bench weight 0.05 / 0.1 / 0.2 gives 58.22 / 58.42 / 58.25. Flat.
+  Three weeks ahead (57.49) is worse than five.
+* The XI on this week's projection against a four-week mean: +0.24, CI [-0.37,
+  +0.84]. `lineup.py` now uses this week, because changing it is free.
+
+The planner sees the final fixture list, so it knows of doubles and blanks a
+little earlier than a manager would have.
 
 ## Claims withdrawn
 
-* **"Selection alone is worth +3.70."** It is +0.72 and the interval includes
-  zero. That test picks one squad a season, so it only ever had three samples.
-* **"The +1.5 threshold is worth +0.8 pts/GW over +0.5."** By threshold:
-  0.0 57.32, 0.5 57.43, 1.0 56.85, 1.5 57.12, 2.0 58.18, 2.5 56.03, 3.0 52.30.
-  Everything from 0 to 2 is inside the noise; only 3.0 is clearly worse.
+* "Selection alone is worth +3.70": +0.72, CI [-0.71, +2.12].
+* "The +1.5 threshold is worth +0.8 over +0.5": 0.0, 0.5, 1.0 and 1.5 score
+  55.82, 55.73, 55.81 and 55.72. Only 2.0 and above are worse.
+* "5-2-3 loses" and "`SHRINK_K` 15 costs 1.6": both are +0.28 against shipped,
+  inside the noise. The settings stay because nothing beats them.
+* "Forward projections run high against midfielders'": they do not (bias at 4-5
+  projected points: FWD -0.22, MID -0.11; holdout +0.17, -0.53).
 
-## Verdicts that hold
+Still true: xG ratings beat goals (+1.03, P=0.95); a last-season prior does not
+help (-0.59, P=0.15); `ds_model` does not beat the shipped model (52.43 against
+54.48, CI [-5.65, +1.63], single chain) and is worse on MSE.
 
-| replay variant | pts/GW | holdout delta vs last-3 |
+Forecasts, xG ratings: RMSE 2.47, MAE 1.50, rho 0.563, top-10 4.96, captain
+7.03. Goals ratings over five seasons: 2.50, 1.50, 0.568, 5.05, 7.21.
+
+## Experiments that did not earn a place
+
+Tuning seasons only. None cleared zero, so the holdout was not spent on them.
+
+| change | under one-week | under the planner |
 |---|---|---|
-| **shipped** | **57.12** | **+6.03** |
-| `SHRINK_K` 15 | 56.26 | +3.51 |
-| `SHRINK_K` 15, last-season prior | 56.74 | +4.80 |
-| last-season prior | 54.47 | +3.60 |
-| may pick 5-2-3 | 56.28 | +1.94 |
+| form counted once per fixture in a double | +0.02 | +0.33, P=0.81 |
+| no form term for keepers and defenders | +0.50, P=0.71 | -0.14 |
+| captain by P(haul), within 1 point of the top | +0.19, P=0.71 | +0.09, P=0.62 |
+| captain by P(haul), anyone in the XI | +0.55, P=0.90 | +0.16, P=0.65 |
 
-* xG ratings beat goals on every column (top-10 4.96 against 4.81, captain 7.03
-  against 6.56).
-* Rating decay moves RMSE by under 0.01 and top-10 not at all. Still off.
-* `ds_model` is level on top-10 (-0.015) and captain (+0.02), not behind as
-  reported, but still worse on MSE (+0.125, P=0.000) and in the replay: 54.10
-  against 57.12, -3.03, CI [-6.27, +0.10]. The shipped model stays.
+Two calibration facts worth keeping, both the same on the holdout:
+
+* **Doubles are under-projected** by 1.1 to 1.5 points for players projected at
+  3 or more. Counting form once per fixture closes about half of that at 3-5
+  points and slightly overshoots above 5. It is the most likely of these to be
+  worth revisiting once 2026-27 has doubles.
+* **Defenders and keepers projected at 4-5 score about 1 point less.** Dropping
+  their form term did not turn that into better decisions.
