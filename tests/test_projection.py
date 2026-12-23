@@ -57,6 +57,27 @@ class TestProjection(unittest.TestCase):
         self.assertGreater(proj[10], 0)
         self.assertGreater(proj[20], 0)
 
+    def test_away_sides_get_their_own_goals_not_their_opponents(self):
+        rat = O.Ratings()
+        for _ in range(12):                       # ARS win 4-0 home and away
+            rat.update("ARS", "CHE", 4, 0)
+            rat.update("CHE", "ARS", 0, 4)
+        home, away = rat.predict("CHE", "ARS")
+        rows = {r[0]: r for r in F.fixture_forecast(
+            rat, self.short, [fixture(2, 1)], 5)}
+        self.assertEqual(rows[1][1:5], (2, False, away, home))
+        self.assertEqual(rows[2][1:5], (1, True, home, away))
+        self.assertGreater(rows[1][3], rows[2][3], "the stronger side is away")
+        self.assertGreater(rows[1][5], rows[2][5])
+
+    def test_team_totals_add_goals_and_combine_clean_sheets(self):
+        rows = F.fixture_forecast(self.rat, self.short, self.fixtures, 5)
+        got = F.team_totals(rows)
+        self.assertEqual(got[2][:2], (2.0, 3.0))             # away twice, 1.0 v 1.5
+        blank = F.math.exp(-1.5)
+        self.assertAlmostEqual(got[2][2], 1 - (1 - blank) ** 2)
+        self.assertNotIn(4, got)
+
     def test_double_gameweek_doubles_the_base(self):
         """A team playing twice must project roughly twice one fixture's points."""
         single = self.proj()

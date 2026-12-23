@@ -856,3 +856,46 @@ Two calibration facts worth keeping, both the same on the holdout:
   worth revisiting once 2026-27 has doubles.
 * **Defenders and keepers projected at 4-5 score about 1 point less.** Dropping
   their form term did not turn that into better decisions.
+
+# Away teams had their opponent's goals (2026-12-23)
+
+`project_with` called `rat.predict(team, opponent)` for both sides of a match.
+`predict` takes the home side first, so for an away team it returned the match at
+the wrong ground, and the swap that followed gave the team its **opponent's**
+expected goals. Its clean-sheet chance came from its **own** goals, so a strong
+attack away from home looked like a weak defence. It dates from the first commit and touched every projection for
+an away player. It showed up as Arsenal expecting fewer goals at Crystal Palace
+(0.96) than Palace did (1.22). Fixed, Arsenal expect 1.97.
+
+It survived because fixtures only move a projection by a few tenths, and because
+the tests used fake ratings that ignore which team is which.
+
+| replay | | RMSE | MAE | rho | rho (played) | top-10 | captain |
+|---|---|---|---|---|---|---|---|
+| five seasons, goals ratings | before | 2.50 | 1.50 | 0.568 | 0.324 | 5.05 | 7.21 |
+| | after | 2.49 | 1.50 | 0.571 | 0.340 | 5.12 | 6.96 |
+| 2023-24 on, xG ratings (shipped) | before | 2.47 | 1.50 | 0.563 | 0.330 | 4.96 | 7.03 |
+| | after | 2.46 | 1.49 | 0.567 | 0.346 | 5.12 | 7.02 |
+| 2026-27 to GW16 | before | 2.63 | 1.69 | 0.516 | 0.312 | - | 3.85 |
+| | after | 2.62 | 1.68 | 0.516 | 0.316 | - | 4.46 |
+
+Ranking and top-10 picks improve in both archives. The captain column is one
+player a week, so it is noisy, and it moves both ways.
+
+Forecast figures in earlier sections were measured with the fault. So were the
+constants: `ATT_ELASTICITY` and `CS_ELASTICITY` have not been re-tuned since.
+
+The decision replay, points per gameweek net of hits, five squads a season:
+
+| policy | | all | tuning seasons | 2025-26 holdout |
+|---|---|---|---|---|
+| one-week rule | before | 55.72 | 56.44 | 54.29 |
+| | after | 56.32 | 57.22 | 54.51 |
+| planner (shipped) | before | 57.48 | 58.42 | 55.61 |
+| | after | 57.26 | 58.22 | 55.34 |
+
+So the fix did not measurably improve the planner's decisions: -0.22, well inside
+the noise of these replays (no paired interval was run). It stays because the old
+numbers were wrong, not because it scores more. The planner's lead over the
+one-week rule shrinks from +1.76 to +0.94, CI [-0.45, +2.37], P=0.91, so that lead
+is **no longer conclusive**. Other replay figures in earlier sections were not rerun.

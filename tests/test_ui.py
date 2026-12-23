@@ -384,6 +384,115 @@ class TestPlayersPage(World):
         self.chart(at, "waterfall")               # the projection still draws
 
 
+class TestFixturesPage(World):
+    """Club 5 blanks in GW11 and doubles in GW12."""
+
+    def setUp(self):
+        super().setUp()
+        next(f for f in self.fixtures if f["event"] == 11 and f["team_h"] == 5)["event"] = 12
+        con = sqlite3.connect(self.path("fpl.db"))
+        con.executescript("""
+            CREATE TABLE player_gw (element_id INTEGER, gw INTEGER);
+            CREATE TABLE team_fixture_proj (event INTEGER, team_id INTEGER,
+                opponent_id INTEGER, was_home INTEGER, lambda_for REAL,
+                lambda_against REAL, p_clean_sheet REAL, fdr INTEGER);""")
+        rat, short = P.build_ratings(self.boot, self.fixtures)
+        self.stored = {}
+        for g in range(11, 19):
+            totals = P.team_totals(P.fixture_forecast(rat, short, self.fixtures, g))
+            self.stored[g] = totals
+            con.executemany("INSERT INTO team_fixture_proj VALUES (?,?,0,0,?,?,?,0)",
+                            [(g, t, *row) for t, row in totals.items()])
+        con.commit()
+        con.close()
+
+    def grid(self, at):
+        return json.loads(at.get("plotly_chart")[0].proto.spec)
+
+    def show(self, at, view):
+        at.segmented_control(key="view").set_value(view).run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        return at.dataframe[0].value.set_index("Club")
+
+    def test_values_match_the_stored_projection(self):
+        at = self.run_app("fixtures")
+        for view, k in (("Expected goals", 0), ("Clean-sheet chance", 2)):
+            table = self.show(at, view)
+            for g, totals in self.stored.items():
+                for t in range(1, 21):
+                    shown = table.loc[f"Club {t}", f"GW{g}"]
+                    if t in totals:
+                        self.assertAlmostEqual(shown, totals[t][k])
+                    else:
+                        self.assertTrue(shown is None or shown != shown)
+        self.assertFalse(any("holds other values" in c.value for c in at.caption))
+
+    def test_a_double_shows_both_games_and_a_blank_shows_none(self):
+        at = self.run_app("fixtures")
+        spec = self.grid(at)
+        self.assertEqual([(a["x"], a["y"], a["text"]) for a in spec["layout"]["annotations"]
+                          if a["y"] == "Club 5"], [("GW11", "Club 5", "No game")])
+        row = spec["data"][0]["y"].index("Club 5")
+        self.assertEqual(spec["data"][0]["text"][row][1].count("(H)"), 2)
+        self.assertEqual(spec["data"][0]["customdata"][row][1].count("clean sheet"), 2)
+        self.show(at, "FPL difficulty")
+        spec = self.grid(at)
+        row = spec["data"][0]["y"].index("Club 5")
+        self.assertIn("3 and 3", spec["data"][0]["text"][row][1])
+        at.selectbox(key="team-id").select(5).run()
+        self.assertFalse(at.exception)
+        games = next(d.value for d in at.dataframe if "Goals against" in d.value)
+        self.assertEqual(games["GW"].tolist()[:4], [11, 12, 12, 13])
+        self.assertEqual(games["Opponent"][0], "No game")
+
+    def test_other_stored_values_are_pointed_out(self):
+        con = sqlite3.connect(self.path("fpl.db"))
+        con.execute("UPDATE team_fixture_proj SET lambda_for = 9 WHERE team_id = 7")
+        con.commit()
+        con.close()
+        at = self.run_app("fixtures")
+        self.assertTrue(any("holds other values" in c.value for c in at.caption))
+
+    def test_results_turn_each_match_to_the_team(self):
+        away = next(f for f in self.fixtures if f["event"] == 3 and f["team_a"] == 14)
+        with mock.patch.object(P, "team_xg_by_fixture",
+                               lambda con=None: {away["id"]: (0.5, 2.5)}):
+            got = data.results(14)
+        self.assertEqual(len(got), 10)
+        r = next(r for r in got if r["gw"] == 3)
+        self.assertEqual((r["home"], r["opponent"], r["xg"], r["xg_against"]),
+                         (False, away["team_h"], 2.5, 0.5))
+        self.assertEqual((r["scored"], r["conceded"]),
+                         (away["team_a_score"], away["team_h_score"]))
+        self.assertIsNone(got[0]["xg"])
+
+    def test_links_open_a_team_and_its_players(self):
+        at = AppTest.from_file(APP, default_timeout=30).run()
+        at.switch_page("views/fixtures.py")
+        at.query_params["team"] = "7"
+        at.run()
+        self.assertEqual(at.selectbox(key="team-id").value, 7)
+        at = AppTest.from_file(APP, default_timeout=30).run()
+        at.switch_page("views/players.py")
+        at.query_params["club"] = "C07"
+        at.run()
+        self.assertFalse(at.exception, [e.value for e in at.exception])
+        self.assertEqual(at.multiselect(key="clubs").value, ["C07"])
+        at.multiselect(key="clubs").set_value([]).run()
+        self.assertEqual(at.multiselect(key="clubs").value, [], "the link must not stick")
+
+    def test_missing_data_is_a_message(self):
+        os.remove(self.path("fpl.db"))
+        at = self.run_app("fixtures")
+        self.assertTrue(any("does not exist" in w.value for w in at.warning))
+        self.assertEqual(self.grid(at)["data"][0]["type"], "heatmap")
+        for e in self.boot["events"]:
+            e["is_next"] = False
+        data.refresh()
+        at = self.run_app("fixtures")
+        self.assertTrue(any("season is over" in w.value for w in at.warning))
+
+
 class TestReadOnly(World):
     def test_a_page_cannot_write_to_the_journal(self):
         with self.assertRaises(Exception) as got:

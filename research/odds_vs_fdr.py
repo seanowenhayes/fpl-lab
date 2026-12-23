@@ -218,6 +218,11 @@ class Ratings:
         dfn = (ga + self.k * lg) / (g + self.k) / lg
         return att, dfn, lg
 
+    def strengths(self, team):
+        """(attack, defence) against a league average of 1. Attack is goals
+        scored, so higher is better; defence is conceded, so lower is better."""
+        return self._rates(team)[:2]
+
     def predict(self, home, away):
         ah, dh, lg = self._rates(home)
         aa, da, _ = self._rates(away)
