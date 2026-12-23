@@ -165,13 +165,12 @@ def actuals(con, gw):
 
 def last3_before(con, gw):
     """Mean points over the player's last up-to-3 gameweeks before ``gw``."""
-    out = {}
+    hist = {}
     for eid, pts in con.execute(
-            "SELECT element_id, total_points FROM player_gw p WHERE gw < ? "
-            "AND (SELECT COUNT(*) FROM player_gw q WHERE q.element_id = p.element_id "
-            "     AND q.gw < ? AND q.gw >= p.gw) <= 3", (gw, gw)):
-        out.setdefault(eid, []).append(pts)
-    return {eid: mean(v) for eid, v in out.items()}
+            "SELECT element_id, total_points FROM player_gw WHERE gw < ? "
+            "ORDER BY element_id, gw", (gw,)):
+        hist.setdefault(eid, []).append(pts)
+    return {eid: mean(v[-3:]) for eid, v in hist.items()}
 
 
 def ratings_before(con, short, gw, xg=None, half_life=None):

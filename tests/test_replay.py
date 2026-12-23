@@ -228,5 +228,45 @@ class TestHoldout(unittest.TestCase):
         self.assertIn("holdout delta   : +5.00", text)
 
 
+class TestDoubleGameweeks(unittest.TestCase):
+    def test_actuals_sum_both_matches(self):
+        """A dict keyed on (gw, player) kept one match of a double gameweek."""
+        rows = [(7, 25, 6, 90, 1, "MID"), (7, 25, 9, 80, 1, "MID"),
+                (8, 25, 2, 90, 1, "DEF")]
+        self.assertEqual(D.BH.actuals_by_gw(rows),
+                         {25: {7: (15, 170), 8: (2, 90)}})
+
+
+class TestClubAndPositionAtTheTime(unittest.TestCase):
+    """The replay used to read both from the last season loaded."""
+
+    def test_the_club_moves_with_the_player_and_the_position_does_not(self):
+        pos, club = {}, {}
+        D.follow_roster(pos, club, {1: (10, MID)})
+        D.follow_roster(pos, club, {1: (20, FWD), 2: (10, DEF)})
+        self.assertEqual(club, {1: 20, 2: 10})
+        self.assertEqual(pos, {1: MID, 2: DEF})
+
+    def test_each_season_starts_from_its_own_roster(self):
+        """Season B lists player 1 elsewhere; season A must not see that."""
+        seen = []
+        real = D.follow_roster
+
+        def spy(pos_of, club_of, roster):
+            real(pos_of, club_of, roster)
+            seen.append(dict(club_of))
+        case = {"gw": 4, "elements": [], "actual": {}}
+        cases = [dict(case, season="A", roster={1: (10, MID)}),
+                 dict(case, season="B", roster={2: (20, MID)})]
+        D.follow_roster = spy
+        try:
+            for season in ("A", "B"):
+                with self.assertRaises((RuntimeError, ValueError)):
+                    D.replay(cases, {season: {1: {4: 50}, 2: {4: 50}}},
+                             [season], lambda c: {}, None)
+        finally:
+            D.follow_roster = real
+        self.assertEqual(seen, [{1: 10}, {2: 20}])
+
 if __name__ == "__main__":
     unittest.main()

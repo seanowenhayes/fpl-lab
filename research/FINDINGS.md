@@ -1,3 +1,8 @@
+> **Read this first.** Replay and past-season numbers written before 2026-12-23
+> counted one match of each double gameweek. The corrected figures, and which
+> old claims they withdraw, are in the last section, "Double gameweeks were
+> half counted". Earlier sections are kept as the record of what was believed.
+
 # Should we use prediction markets for FPL decisions?
 
 Tested, not assumed. `research/odds_vs_fdr.py` reproduces everything below.
@@ -760,3 +765,61 @@ has failed the decision test in this project.
   and a keeper's ceiling is far below an attacker's. It moved the live plan's
   GW16–20 armbands from Tzolakis to Haaland/Wirtz; the moves are unchanged.
   `decision_replay.py --gk-captain yes` restores the old behaviour.
+
+---
+
+# Double gameweeks were half counted (2026-12-23)
+
+`player_gw_hist` has one row per match. `backtest_hist.build_cases` assigned
+actual points by (gameweek, player), so a player with two matches kept only the
+last one: 666 wrong actuals in the three xG seasons. That affected every score
+in `backtest_hist.py`, `decision_replay.py` and `ds_hist.py`. Inputs were never
+affected (season totals summed correctly), and the current season has had no
+doubles.
+
+Two more replay faults were found and fixed on the way:
+
+* **Clubs and positions came from the last season loaded**, so 2023-24 enforced
+  three-per-club on 2025-26 clubs. Each case now carries its own roster.
+* **The squad optimiser could give up when a legal squad existed**, by spending
+  on stars first and then hitting the club limit. It now falls back to the
+  cheapest legal squad and improves from there.
+
+## Corrected results
+
+| | model | last-3 | delta | 95% CI |
+|---|---|---|---|---|
+| with transfers, +1.5 | **57.12** | 52.71 | **+4.41** | [+1.70, +7.20] |
+| squad held all season | 45.67 | 44.94 | +0.72 | [-0.71, +2.12] |
+
+Per season with transfers: +5.34, +1.86, +6.03 (holdout).
+
+Forecasts, xG ratings, three seasons: RMSE 2.47, MAE 1.51, rho 0.556, top-10
+4.96, captain 7.03. Goals ratings, five seasons: RMSE 2.50, MAE 1.52, rho 0.557,
+top-10 5.05, captain 7.21. The model still beats last-3 and points per game at
+P=1.000 on both error measures.
+
+## Claims withdrawn
+
+* **"Selection alone is worth +3.70."** It is +0.72 and the interval includes
+  zero. That test picks one squad a season, so it only ever had three samples.
+* **"The +1.5 threshold is worth +0.8 pts/GW over +0.5."** By threshold:
+  0.0 57.32, 0.5 57.43, 1.0 56.85, 1.5 57.12, 2.0 58.18, 2.5 56.03, 3.0 52.30.
+  Everything from 0 to 2 is inside the noise; only 3.0 is clearly worse.
+
+## Verdicts that hold
+
+| replay variant | pts/GW | holdout delta vs last-3 |
+|---|---|---|
+| **shipped** | **57.12** | **+6.03** |
+| `SHRINK_K` 15 | 56.26 | +3.51 |
+| `SHRINK_K` 15, last-season prior | 56.74 | +4.80 |
+| last-season prior | 54.47 | +3.60 |
+| may pick 5-2-3 | 56.28 | +1.94 |
+
+* xG ratings beat goals on every column (top-10 4.96 against 4.81, captain 7.03
+  against 6.56).
+* Rating decay moves RMSE by under 0.01 and top-10 not at all. Still off.
+* `ds_model` is level on top-10 (-0.015) and captain (+0.02), not behind as
+  reported, but still worse on MSE (+0.125, P=0.000) and in the replay: 54.10
+  against 57.12, -3.03, CI [-6.27, +0.10]. The shipped model stays.
