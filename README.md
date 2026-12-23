@@ -49,6 +49,23 @@ and says `STALE` in the header when it does.
 
 A full run is ~5 seconds and needs no network beyond the FPL API.
 
+### Looking back
+
+`fpl.db` is rebuilt every time, so it only knows today. `journal.db` keeps what
+cannot be recovered later: availability, news, prices, projections and your
+squad at each `./weekly data`, and the advice each `./weekly` gave. It is
+append-only and gitignored. **Back it up, and never delete it.**
+
+```
+./weekly review          # last finished gameweek: advice vs you vs actual
+./weekly review 17       # one gameweek
+./weekly review --all    # running total
+```
+
+The review splits points into XI, captain and transfers, and only uses advice
+recorded before the deadline. Your team comes from FPL's public picks. Run
+`./weekly data` after the last match so the gameweek counts as finished.
+
 ## The database
 
 `fpl.db` is a SQLite mirror of everything, so you can query it yourself:
@@ -171,6 +188,8 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 - `transfers.py` — enumerates every legal 1- and 2-transfer variant,
   projects the next N gameweeks, picks best XI and captain, and prints a
   HOLD / do-it verdict. `--top`, `--horizon`, `--gw`.
+- `journal.py` (`./weekly review`) — the append-only record behind the review.
+- `chips.py` — which chip set is in play in a given gameweek.
 - `barry_upgrade.py` — scans every affordable bench upgrade and computes
   break-even against a -4 hit. `--hit`, `--horizon`.
 - `chip_calendar.py` — ranks gameweeks for Triple Captain and Free Hit and
