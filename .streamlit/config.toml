@@ -1,0 +1,10 @@
+# Read when Streamlit starts from the repo root, which `./weekly ui` does.
+[server]
+address = "127.0.0.1"          # this Mac only: the pages show your account
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"      # no Deploy button: this app is local

@@ -36,6 +36,8 @@ from chips import from_payload  # noqa: E402
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
 ENTRY = json.load(open(os.path.join(os.path.dirname(HERE), ".fpl.json")))["entry_id"]
 
+STALE_AFTER = 86400          # seconds: older than a day, refresh before trusting it
+
 SNIPPET = """fetch('/api/my-team/{entry}/', {{credentials: 'include'}})
   .then(r => r.json())
   .then(d => {{
@@ -97,12 +99,27 @@ def find_download(path=None):
     return max(cands, key=os.path.getmtime)
 
 
-def status():
+def load_status():
+    """The installed snapshot with its age and derived fields, or None.
+
+    Money is in 0.1m, as FPL sends it. ``age`` is in seconds."""
     if not os.path.exists(SNAPSHOT):
+        return None
+    with open(SNAPSHOT) as fh:
+        snap = json.load(fh)
+    t = snap["transfers"]
+    age = time.time() - os.path.getmtime(SNAPSHOT)
+    return {"snapshot": snap, "age": age, "stale": age > STALE_AFTER,
+            "bank": t["bank"], "value": t["value"], "free_transfers": ft_left(t),
+            "picks_updated": snap.get("picks_last_updated")}
+
+
+def status():
+    st = load_status()
+    if st is None:
         print("no snapshot -- run --snippet then --install")
         return 1
-    snap = json.load(open(SNAPSHOT))
-    age = time.time() - os.path.getmtime(SNAPSHOT)
+    snap, age = st["snapshot"], st["age"]
     t = snap["transfers"]
     print(f"snapshot: {SNAPSHOT}")
     print(f"  file age      : {age / 3600:.1f}h")
@@ -117,7 +134,7 @@ def status():
     print("  chips         : " + ", ".join(
         f"{c['name']} {c['status']}" + (f" (GW{c['start']}-{c['stop']})" if c.get("stop") else "")
         for c in rows))
-    if age > 86400:
+    if st["stale"]:
         print("  WARNING: older than a day -- refresh before trusting it")
     return 0
 

@@ -12,6 +12,7 @@
 #   ./weekly review [gw]  advice vs your picks vs actual (--all for the total)
 #   ./weekly plan [args]  the transfer verdict with other settings
 #   ./weekly moves [args] every 1- and 2-transfer alternative, priced
+#   ./weekly ui           open the dashboard in your browser
 #   ./weekly test         run the test suite
 #   ./weekly team|lineup|transfers|chips|bench|wildcard  one section only
 set -euo pipefail
@@ -36,11 +37,13 @@ case "${1:-}" in
                    python3 research/transfers.py "$@" ;;
   ds)              shift || true
                    python3 research/ds_model.py "$@" ;;
+  ui)              shift || true
+                   python3 -m streamlit run ui/app.py "$@" ;;
   test)            python3 -m unittest discover -s tests ;;
   team|lineup|transfers|chips|bench|wildcard)
                    python3 research/week.py --only "$1" ;;
   "")              python3 research/week.py ;;
   -h|--help|help)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)               echo "unknown command: $1" >&2; exit 1 ;;
 esac
