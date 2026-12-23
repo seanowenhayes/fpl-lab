@@ -23,6 +23,7 @@ import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
+import squad as S  # noqa: E402
 import transfers as T  # noqa: E402
 import week as W  # noqa: E402
 import wildcard as WC  # noqa: E402
@@ -591,7 +592,9 @@ class TestTransfersPage(World):
         got = {m.label: m.value for m in at.metric}
         self.assertEqual(got["New squad"], f"{found['xi'].score:.2f}")
         self.assertEqual(got["Gain per gameweek"], f"{found['gain']:+.2f}")
-        self.assertIn(f"{found['gain'] - found['bench_share']:+.2f}", self.said(at))
+        # both squads are scored the same way, without a bench
+        fifteen = found["xi"].xi + found["xi"].bench
+        self.assertAlmostEqual(found["xi"].score, S.best_xi(fifteen).score)
         self.assertIn(f"**In ({len(found['in'])})**", self.said(at))
 
     def test_upgrades_match_the_command(self):
@@ -602,6 +605,25 @@ class TestTransfersPage(World):
         self.assertTrue(got["rows"])
         shown = self.table(at, "Repaid")
         self.assertEqual(shown["Gain"].tolist(), [r[0] for r in got["rows"]])
+
+    def test_an_upgrade_is_paid_for_with_the_selling_price(self):
+        snap = snapshot()
+        next(p for p in snap["picks"] if p["element"] == 3)["selling_price"] = 45
+        snap["transfers"]["bank"] = 5
+        with open(self.snap, "w") as fh:
+            json.dump(snap, fh)
+        got = B.scan(self.boot, self.fixtures, self.state(), 3)
+        self.assertEqual((got["budget"], got["rows"][0][2]), (50, 5))
+        snap["transfers"]["bank"] = 4             # one short of the 5.0m on sale
+        with open(self.snap, "w") as fh:
+            json.dump(snap, fh)
+        self.assertEqual(B.scan(self.boot, self.fixtures, self.state(), 3)["rows"], [])
+
+    def test_a_free_hit_that_buys_your_own_squad_gains_nothing(self):
+        case = CC.prepare(self.boot, self.fixtures, self.state(), 11, 11)
+        case["proj"][11] = {i: p for i, p in case["proj"][11].items()
+                            if i in case["squad"]}
+        self.assertAlmostEqual(CC.calendar(case)["rows"][0]["fh"], 0.0)
 
     def test_a_slow_search_does_not_hold_up_the_verdict(self):
         """The search may only finish once the plan has been drawn."""

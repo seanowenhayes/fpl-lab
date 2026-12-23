@@ -196,11 +196,8 @@ def chips():
     if len(series) == 1:
         st.caption(f"Extra projected points from a {next(iter(series))}.")
     if got["fh_live"]:
-        low, high = (f(r["fh"] - r["bench_share"] for r in rows) for f in (min, max))
-        gain = f"{low:+.2f}" if len(rows) == 1 else f"{low:+.2f} to {high:+.2f}"
-        st.caption("Free Hit compares the best squad you could afford with your own XI. As "
-                   "in ./weekly chips, it counts 15% of the new squad's bench and none of "
-                   f"yours, which flatters it. Without that it is worth {gain}.")
+        st.caption("Free Hit compares the best XI from a squad you could afford with your "
+                   "own best XI.")
     with st.expander("Gameweek by gameweek"):
         st.dataframe([{"Gameweek": r["gw"], "Captain": who(r), "Captain points": r["cap_p"],
                        "Your XI": r["mine"],
@@ -251,9 +248,8 @@ def wildcard():
     tiles.metric("Money left", f"£{(case['budget'] - found['cost']) / 10:.1f}m",
                  help=f"From £{case['budget'] / 10:.1f}m: what your squad sells for, "
                       "plus the bank")
-    st.caption(f"Averaged over {span(case['gw'], weeks_ahead)}. As in ./weekly wildcard, "
-               "the new squad counts 15% of its bench and yours does not, which flatters "
-               f"it. Without that the gain is {found['gain'] - found['bench_share']:+.2f}.")
+    st.caption(f"Averaged over {span(case['gw'], weeks_ahead)}, for the best XI and "
+               "captain of each squad.")
     boot, name = data.bootstrap(), names()
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
     left, right = st.columns([3, 2], gap="large")
@@ -287,7 +283,7 @@ def upgrades():
     st.markdown(f"**{name(out['id'])}**: £{out['now_cost'] / 10:.1f}m, "
                 f"{got['proj'].get(out['id'], 0.0):.2f} projected points per gameweek, "
                 f"{out['total_points']} points so far. "
-                f"Up to £{got['budget'] / 10:.1f}m for a replacement.")
+                f"Sells for £{got['sell'] / 10:.1f}m, so up to £{got['budget'] / 10:.1f}m for a replacement.")
     if not rows:
         st.info(f"No affordable replacement gains points, so keep {out['web_name']}.",
                 icon=":material/check_circle:")
@@ -305,9 +301,7 @@ def upgrades():
                      "Owned": st.column_config.NumberColumn("Owned by", format="%.1f%%"),
                      "So far": st.column_config.NumberColumn("Points so far")})
     st.caption(f"Averaged over {span(got['gw'], ahead)}, for your best XI and captain. Use a "
-               "free transfer only: taking hits lost the decision replay. As in ./weekly "
-               "bench, the budget uses the player's current price, which can be above "
-               "what FPL pays you for them.")
+               "free transfer only: taking hits lost the decision replay.")
 
 
 SECTIONS = {"Other moves": moves, "Chip timing": chips, "Wildcard squad": wildcard,

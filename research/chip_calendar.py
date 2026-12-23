@@ -38,17 +38,16 @@ def best_free_squad(proj, el, budget, iterations=4000, seed=7):
     A Free Hit still has to name 15 players inside the budget, so the four bench
     slots cost money. Pricing an unconstrained XI overstates the chip.
 
-    Returns (score, ids, bench share): the score includes the bench share, which
-    is 15% of the bench's points.
+    The bench counts a little when choosing the squad, but not in the score
+    returned, so that it compares with your own XI.
     """
     players = [{"id": i, "pos": el[i]["element_type"], "club": el[i]["team"],
                 "cost": el[i]["now_cost"], "proj": p}
                for i, p in proj.items() if p > 0]
     squad, _ = S.optimise_squad(players, budget=budget, max_per_team=3,
                                 bench_weight=0.15, iterations=iterations, seed=seed)
-    xi = S.best_xi(squad, bench_weight=0.15)
-    return ((xi.score if xi else 0.0), [p["id"] for p in squad],
-            0.15 * sum(p["proj"] for p in xi.bench) if xi else 0.0)
+    xi = S.best_xi(squad)
+    return (xi.score if xi else 0.0), [p["id"] for p in squad]
 
 
 def prepare(boot, fixtures, state, start=None, end=None):
@@ -79,8 +78,7 @@ def calendar(case):
     ``rows`` has one entry per gameweek: ``tc`` is what a Triple Captain adds and
     ``fh`` what a Free Hit adds (None when that chip is gone). ``tc_rows`` and
     ``fh_rows`` are the weeks each can be played, and ``best_tc`` and ``best_fh``
-    the best of them. ``fh`` counts a share of the Free Hit bench
-    (``bench_share``, in points) and none of yours. When both are best in one week, ``split`` is the best pair
+    the best of them. When both are best in one week, ``split`` is the best pair
     of different weeks. ``tc_week`` is the week a Triple Captain should go.
     """
     el, squad, chips, start = case["el"], case["squad"], case["chips"], case["start"]
@@ -92,13 +90,12 @@ def calendar(case):
                         for i in squad])
         mine = xi.score if xi else 0.0
         cap = xi.captain["id"] if xi else max(squad, key=lambda i: proj.get(i, 0.0))
-        free = bench = None
-        if fh_live:
-            free, _ids, bench = best_free_squad(proj, el, case["budget"], seed=1000 + gw)
+        free = (best_free_squad(proj, el, case["budget"], seed=1000 + gw)[0]
+                if fh_live else None)
         rows.append({"gw": gw, "captain": cap, "mine": mine, "free": free,
                      "cap_p": proj.get(cap, 0.0),
                      "tc": proj.get(cap, 0.0) if tc_live else None,
-                     "fh": free - mine if fh_live else None, "bench_share": bench})
+                     "fh": free - mine if fh_live else None})
 
     # A "blocked" chip is held but another chip is active in the coming GW,
     # so it can only be played from the week after.
