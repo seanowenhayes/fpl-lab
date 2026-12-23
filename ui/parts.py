@@ -1,12 +1,14 @@
 """Pieces that more than one page draws. No model logic: that stays in research/."""
 from __future__ import annotations
 
+import time
+
 import streamlit as st
 
 import lineup as L
 import projection as P
 import week as W
-from ui import data
+from ui import data, jobs
 
 CHIPS = {"wildcard": "Wildcard", "freehit": "Free Hit",
          "bboost": "Bench Boost", "3xc": "Triple Captain"}
@@ -18,6 +20,25 @@ def section(render):
         render()
     except data.Unavailable as e:
         st.warning(str(e), icon=":material/database_off:")
+
+
+def _watch(seen, command, doing, what):
+    now = jobs.current()
+    if (now["id"] if now else None) != seen:
+        st.rerun()
+    if now and now["command"] == command:
+        st.info(f"{doing} for {time.time() - now['started']:.0f} seconds. "
+                "You can leave this page.", icon=":material/progress_activity:")
+        st.page_link("views/tasks.py", label="Watch or cancel it on the Tasks page")
+    elif now:
+        st.caption(f"{now['label']} is running. {what} can start when it ends.")
+
+
+def watch_job(command, doing, what):
+    """Say what is running, and redraw the page when it ends."""
+    now = jobs.current()
+    st.fragment(_watch, run_every=2 if now else None)(
+        now["id"] if now else None, command, doing, what)
 
 
 def stale_warning(status):

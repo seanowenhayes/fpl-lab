@@ -1,7 +1,6 @@
 """How good the models are: forecasts this season, and decisions in past ones."""
 from __future__ import annotations
 
-import time
 from datetime import datetime
 
 import streamlit as st
@@ -165,23 +164,6 @@ def week_table(got):
 
 
 # ------------------------------------------------------------- the decisions
-def took(job):
-    return f"{time.time() - job['started']:.0f} seconds"
-
-
-def watch(seen):
-    """Says what is running, and redraws the page when it ends."""
-    now = jobs.current()
-    if (now["id"] if now else None) != seen:
-        st.rerun()
-    if now and now["command"] == "replay":
-        st.info(f"Replaying for {took(now)}. You can leave this page.",
-                icon=":material/progress_activity:")
-        st.page_link("views/tasks.py", label="Watch or cancel it on the Tasks page")
-    elif now:
-        st.caption(f"{now['label']} is running. A replay can start when it ends.")
-
-
 def begin():
     """Button callback, so what is drawn next already sees the new job."""
     opt = jobs.COMMANDS["replay"].options[0]
@@ -386,6 +368,5 @@ st.info("Two limits apply to everything here. Past injuries and team news are no
         "so every test assumes all players were fit, and scores are higher than you could "
         "have managed. One season is also noisy: trust comparisons between models, not "
         "single numbers.", icon=":material/info:")
-running = jobs.current()
-st.fragment(watch, run_every=2 if running else None)(running["id"] if running else None)
+parts.watch_job("replay", "Replaying", "A replay")
 sections()

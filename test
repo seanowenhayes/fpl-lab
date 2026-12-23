@@ -5,4 +5,7 @@ cd "$(dirname "$0")"
 if [ $# -eq 0 ]; then
   exec python3 -m unittest discover -s tests
 fi
-exec python3 -m unittest discover -s tests "$@"
+case "$1" in
+  -*) exec python3 -m unittest discover -s tests "$@" ;;
+  *)  exec python3 -m unittest discover -s tests -k "$@" ;;     # tests by name
+esac

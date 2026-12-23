@@ -34,6 +34,8 @@ page = st.navigation([
             icon=":material/swap_horiz:"),
     st.Page(os.path.join(HERE, "views", "lab.py"), title="Model lab",
             icon=":material/science:"),
+    st.Page(os.path.join(HERE, "views", "review.py"), title="Review",
+            icon=":material/fact_check:"),
     TASKS,
     st.Page(os.path.join(HERE, "views", "status.py"), title="Status",
             icon=":material/monitor_heart:"),
