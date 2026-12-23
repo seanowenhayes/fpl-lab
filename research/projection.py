@@ -354,13 +354,13 @@ def availability(e, on=None):
     return 1.0 if e.get("status", "a") == "a" else 0.0
 
 
-def project(boot, fixtures, gw, trace=None, xg=None):
-    """Return {element_id: projected points for gw}. ``trace``: see
+def project(boot, fixtures, gw, trace=None, xg=None, params=None):
+    """Return {element_id: projected points for gw}. ``trace`` and ``params``: see
     :func:`project_with`. ``xg``: see :func:`build_ratings`."""
     rat, short = build_ratings(boot, fixtures, xg)
     prior = prev_season_totals() if PREV_PRIOR else None
     return project_with(rat, short, boot["elements"], fixtures, gw,
-                        prior_totals=prior,
+                        prior_totals=prior, params=params,
                         on=gameweek_clock(boot["events"], gw), trace=trace)
 
 
@@ -491,11 +491,11 @@ def _trace(e, target, rate, exp_min, base, games, before_form, form, form_blend,
     return {"why_zero": None, "steps": steps, "final": final}
 
 
-def project_horizon(boot, fixtures, gws):
+def project_horizon(boot, fixtures, gws, params=None):
     """Mean projected points per GW across a run of gameweeks (GW8-11 etc)."""
     acc, info = {}, None
     for gw in gws:
-        p, fx, short, mcs, ml, css, lams = project(boot, fixtures, gw)
+        p, fx, short, mcs, ml, css, lams = project(boot, fixtures, gw, params=params)
         for k, v in p.items():
             acc[k] = acc.get(k, 0.0) + v
         info = (mcs, ml)
@@ -547,6 +547,21 @@ def load_squad(entry, gw=None):
     return ([p["element"] for p in picks["picks"]], hist["bank"], purchases,
             {"source": "public picks (STALE)", "selling": {},
              "ft": None, "chips": {}, "updated": None})
+
+
+def slim(boot):
+    """{id: the few bootstrap fields the squad searches read}.
+
+    Small enough for a page to cache a search on everything it was given."""
+    return {e["id"]: {k: e[k] for k in ("id", "web_name", "team", "element_type",
+                                        "now_cost")} for e in boot["elements"]}
+
+
+def selling_prices(squad, el, purchases, meta):
+    """{id: what FPL pays you}: the snapshot's own price, or the rule without one."""
+    known = meta.get("selling") or {}
+    return {i: known.get(i) or sell_price(el[i]["now_cost"], purchases.get(i))
+            for i in squad}
 
 
 def sell_price(now_cost, paid):
