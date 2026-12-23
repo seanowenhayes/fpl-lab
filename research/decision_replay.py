@@ -14,6 +14,7 @@ So this replays what the tool would actually have told you, and scores it:
     python3 research/decision_replay.py --from 5 --to 30 --min-gain 1.0
     python3 research/decision_replay.py --no-transfers
     python3 research/decision_replay.py --policy one-week --policy planner
+    python3 research/decision_replay.py --json     # also save it for the dashboard
 
 Each gameweek, in order, with no lookahead beyond its own deadline:
 
@@ -51,15 +52,19 @@ Compare rows to each other, not to a real season total.
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import os
 import random
 import sqlite3
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
+SAVED = os.path.join(HERE, "cache", "replays")      # git ignores research/cache/
 sys.path.insert(0, HERE)
 
 import backtest_hist as BH  # noqa: E402
@@ -409,24 +414,36 @@ def compare_policies(names, seasons, starts=STARTS, jobs=None, xi_weeks=1):
             for n, weeks in got.items()}
 
 
-def report_policies(got, base, holdout):
-    print(f"{'policy':<44}{'all':>7}{'tune':>7}{'hold':>7}{'moves':>7}{'hits':>6}"
-          f"   vs {base} (95% CI)")
+def summarise_policies(got, base, holdout):
+    """One dict per policy: mean points over all, tuning and holdout gameweeks,
+    and its paired difference from ``base`` over each."""
+    parts = {"all": lambda s: True, "tune": lambda s: s != holdout,
+             "hold": lambda s: s == holdout}
+    out = []
     for name, weeks in got.items():
         def avg(keep, col=0):
             v = [r[col] for k, r in weeks.items() if keep(k[0])]
             return mean(v) if v else float("nan")
-        line = (f"{name:<44}{avg(lambda s: True):>7.2f}"
-                f"{avg(lambda s: s != holdout):>7.2f}{avg(lambda s: s == holdout):>7.2f}"
-                f"{avg(lambda s: True, 1):>7.2f}{avg(lambda s: True, 2):>6.2f}")
+        versus = {}
         if name != base:
-            for label, keep in (("all", lambda s: True),
-                                ("tune", lambda s: s != holdout),
-                                ("hold", lambda s: s == holdout)):
+            for label, keep in parts.items():
                 d = [weeks[k][0] - got[base][k][0] for k in weeks if keep(k[0])]
                 if d:
-                    m, lo, hi, p = paired_ci(d)
-                    line += f"   {label} {m:+.2f} [{lo:+.2f},{hi:+.2f}] P={p:.3f}"
+                    versus[label] = paired_ci(d)
+        out.append({"name": name, **{label: avg(keep) for label, keep in parts.items()},
+                    "moves": avg(parts["all"], 1), "hits": avg(parts["all"], 2),
+                    "versus": versus})
+    return out
+
+
+def report_policies(rows, base):
+    print(f"{'policy':<44}{'all':>7}{'tune':>7}{'hold':>7}{'moves':>7}{'hits':>6}"
+          f"   vs {base} (95% CI)")
+    for r in rows:
+        line = (f"{r['name']:<44}{r['all']:>7.2f}{r['tune']:>7.2f}{r['hold']:>7.2f}"
+                f"{r['moves']:>7.2f}{r['hits']:>6.2f}")
+        for label, (m, lo, hi, p) in r["versus"].items():
+            line += f"   {label} {m:+.2f} [{lo:+.2f},{hi:+.2f}] P={p:.3f}"
         print(line)
 
 
@@ -444,108 +461,125 @@ def paired_ci(diffs, draws=4000, seed=7):
             means[int(0.975 * draws) - 1], sum(m > 0 for m in means) / draws)
 
 
-def report(seasons, model, last3, oracle, verbose=True, holdout=None):
+def summarise(seasons, model, last3, oracle, holdout=None):
     """Compare replays keyed by (season, gameweek), never by list position.
 
     The two runs can skip different weeks (a season with no legal opening squad,
     say), and zipping the two lists then compares unrelated gameweeks. That
     happened, silently, and moved the headline delta by 0.2 pts/GW.
+
+    Returns a dict, or None if the replays share no gameweek. ``seasons`` and
+    ``total`` hold means per gameweek, ``versus`` the paired difference from
+    last-3 as (mean, low, high, P(better)), and ``unshared`` the weeks left out.
     """
     km = {(r["season"], r["gw"]): r for r in model}
     kb = {(r["season"], r["gw"]): r for r in last3}
-    shared = [k for k in km if k in kb]
-    if len(shared) != len(km) or len(shared) != len(kb):
-        only_m = sorted(set(km) - set(kb))
-        only_b = sorted(set(kb) - set(km))
-        print(f"warning: replays cover different gameweeks; comparing {len(shared)}\n"
-              f"  model only: {only_m}\n  last-3 only: {only_b}", file=sys.stderr)
     o = {(r["season"], r["gw"]): r for r in oracle}
-    gm = [km[k] for k in shared]
-    gb = [kb[k] for k in shared]
+    shared = [k for k in km if k in kb]
+    if not shared:
+        return None
 
-    def by_season(rows):
-        out = {}
-        for r in rows:
-            out.setdefault(r["season"], []).append(r)
-        return out
+    def row(keys):
+        return {"n": len(keys), "model": mean([km[k]["pts"] for k in keys]),
+                "last3": mean([kb[k]["pts"] for k in keys]),
+                "oracle": mean([o[k]["oracle"] for k in keys if k in o]),
+                "field": mean([o[k]["field"] for k in keys if k in o]),
+                "subs": mean([km[k]["subs"] for k in keys]),
+                "moves": mean([km[k].get("moves", 0) for k in keys]),
+                "cap": mean([km[k]["cap_pts"] for k in keys])}
 
-    m, b = by_season(gm), by_season(gb)
+    def versus(keep):
+        d = [km[k]["pts"] - kb[k]["pts"] for k in shared if keep(k[0])]
+        return paired_ci(d) if d else None
+    rows = [{"season": s, **row(keys), "versus": versus(lambda x: x == s)}
+            for s in seasons if (keys := [k for k in shared if k[0] == s])]
+    if holdout not in [r["season"] for r in rows]:
+        holdout = None
+    return {
+        "holdout": holdout, "seasons": rows,
+        "total": {**row(shared), "versus": versus(lambda s: True)},
+        "tuning": {"n": sum(k[0] != holdout for k in shared),
+                   "versus": versus(lambda s: s != holdout)} if holdout else None,
+        "unshared": {"model": sorted(set(km) - set(kb)), "last3": sorted(set(kb) - set(km))},
+        "weeks": [{"season": s, "gw": gw, "model": km[s, gw]["pts"],
+                   "last3": kb[s, gw]["pts"]} for s, gw in shared]}
+
+
+def report(got, verbose=True):
+    """Print what `summarise` found. Returns the exit code."""
+    if got is None:
+        print("nothing replayed", file=sys.stderr)
+        return 1
+    missing = got["unshared"]
+    if missing["model"] or missing["last3"]:
+        print(f"warning: replays cover different gameweeks; comparing "
+              f"{got['total']['n']}\n"
+              f"  model only: {missing['model']}\n  last-3 only: {missing['last3']}",
+              file=sys.stderr)
+    if not verbose:
+        return 0
 
     header = (f"{'season':<10}{'GWs':>5}{'model/GW':>10}{'last-3/GW':>11}"
               f"{'delta':>8}{'oracle/GW':>11}{'regret':>8}{'field/GW':>10}"
               f"{'subs':>6}{'cap':>7}")
-    if verbose:
-        print(header)
-        print("-" * len(header))
 
-    tot = {"m": 0.0, "b": 0.0, "o": 0.0, "f": 0.0, "n": 0, "s": 0, "c": 0.0,
-           "x": 0}
-    for season in seasons:
-        mr = m.get(season, [])
-        if not mr:
-            continue
-        br = b.get(season, [])
-        n = len(mr)
-        mp = mean([r["pts"] for r in mr])
-        bp = mean([r["pts"] for r in br]) if br else float("nan")
-        orc = mean([o[(season, r["gw"])]["oracle"] for r in mr
-                    if (season, r["gw"]) in o])
-        fld = mean([o[(season, r["gw"])]["field"] for r in mr
-                    if (season, r["gw"]) in o])
-        if verbose:
-            tag = f"{season}*" if season == holdout else season
-            print(f"{tag:<10}{n:>5}{mp:>10.2f}{bp:>11.2f}{mp - bp:>+8.2f}"
-                  f"{orc:>11.2f}{orc - mp:>8.2f}{fld:>10.2f}"
-                  f"{sum(r['subs'] for r in mr) / n:>6.2f}"
-                  f"{mean([r['cap_pts'] for r in mr]):>7.2f}")
-        tot["m"] += mp * n
-        tot["b"] += bp * n
-        tot["o"] += orc * n
-        tot["f"] += fld * n
-        tot["s"] += sum(r["subs"] for r in mr)
-        tot["x"] += sum(r.get("moves", 0) for r in mr)
-        tot["c"] += mean([r["cap_pts"] for r in mr]) * n
-        tot["n"] += n
+    def line(tag, r):
+        print(f"{tag:<10}{r['n']:>5}{r['model']:>10.2f}{r['last3']:>11.2f}"
+              f"{r['model'] - r['last3']:>+8.2f}{r['oracle']:>11.2f}"
+              f"{r['oracle'] - r['model']:>8.2f}{r['field']:>10.2f}"
+              f"{r['subs']:>6.2f}{r['cap']:>7.2f}")
+    holdout, t = got["holdout"], got["total"]
+    print(header)
+    print("-" * len(header))
+    for r in got["seasons"]:
+        line(r["season"] + ("*" if r["season"] == holdout else ""), r)
+    print("-" * len(header))
+    line("ALL", t)
 
-    if not tot["n"]:
-        print("nothing replayed", file=sys.stderr)
-        return 1
-    n = tot["n"]
-    mp, bp = tot["m"] / n, tot["b"] / n
-    orc, fld = tot["o"] / n, tot["f"] / n
-    if verbose:
-        print("-" * len(header))
-        print(f"{'ALL':<10}{n:>5}{mp:>10.2f}{bp:>11.2f}{mp - bp:>+8.2f}"
-              f"{orc:>11.2f}{orc - mp:>8.2f}{fld:>10.2f}"
-              f"{tot['s'] / n:>6.2f}{tot['c'] / n:>7.2f}")
-        print(f"\nmodel vs last-3 : {mp - bp:+.2f} pts/GW "
-              f"({(mp - bp) * 38:+.1f} over a 38-gameweek season)")
-        _d, lo, hi, pw = paired_ci([km[k]["pts"] - kb[k]["pts"] for k in shared])
-        print(f"                  95% CI [{lo:+.2f}, {hi:+.2f}], "
-              f"P(model better)={pw:.3f}")
-        print(f"regret vs oracle: {orc - mp:.2f} pts/GW "
-              f"({(orc - mp) / orc * 100:.0f}% of the ceiling left on the table)")
-        print(f"autosubs        : {tot['s'] / n:.2f} per gameweek")
-        print(f"transfers       : {tot['x'] / n:.2f} per gameweek")
-        print(f"captain         : {tot['c'] / n:.2f} pts/GW "
-              f"(an average player scores {fld / 12:.2f})")
-        if holdout and holdout in m:
-            def delta(keep):
-                rows = [(r, kb[(r["season"], r["gw"])]) for r in gm if keep(r["season"])]
-                if not rows:
-                    return float("nan"), 0
-                return (mean([a["pts"] - c["pts"] for a, c in rows]), len(rows))
-            di, ni = delta(lambda x: x != holdout)
-            dh, nh = delta(lambda x: x == holdout)
-            print(f"\n* holdout {holdout}: excluded from every sweep from now on. The "
-                  f"current constants\n  and threshold were chosen before it was held "
-                  f"out, so it is only fully\n  clean for changes made after that.")
-            print(f"  in-sample delta : {di:+.2f} pts/GW over {ni} GWs")
-            print(f"  holdout delta   : {dh:+.2f} pts/GW over {nh} GWs")
-        print("\nCaveat: injury and team news are not reconstructable, so every "
-              "player is\nassumed available. Absolute points are an upper bound; "
-              "compare the rows.")
+    diff, lo, hi, pw = t["versus"]
+    regret = t["oracle"] - t["model"]
+    print(f"\nmodel vs last-3 : {diff:+.2f} pts/GW "
+          f"({diff * 38:+.1f} over a 38-gameweek season)")
+    print(f"                  95% CI [{lo:+.2f}, {hi:+.2f}], "
+          f"P(model better)={pw:.3f}")
+    print(f"regret vs oracle: {regret:.2f} pts/GW "
+          f"({regret / t['oracle'] * 100:.0f}% of the ceiling left on the table)")
+    print(f"autosubs        : {t['subs']:.2f} per gameweek")
+    print(f"transfers       : {t['moves']:.2f} per gameweek")
+    print(f"captain         : {t['cap']:.2f} pts/GW "
+          f"(an average player scores {t['field'] / 12:.2f})")
+    if holdout:
+        held = next(r for r in got["seasons"] if r["season"] == holdout)
+        print(f"\n* holdout {holdout}: excluded from every sweep from now on. The "
+              f"current constants\n  and threshold were chosen before it was held "
+              f"out, so it is only fully\n  clean for changes made after that.")
+        tuning = got["tuning"]["versus"]
+        print(f"  in-sample delta : {tuning[0] if tuning else float('nan'):+.2f} "
+              f"pts/GW over {got['tuning']['n']} GWs")
+        print(f"  holdout delta   : {held['versus'][0]:+.2f} pts/GW over {held['n']} GWs")
+    print("\nCaveat: injury and team news are not reconstructable, so every "
+          "player is\nassumed available. Absolute points are an upper bound; "
+          "compare the rows.")
     return 0
+
+
+def save(result, path=None):
+    """Write one replay as JSON, by default to a new file in ``SAVED``. Returns the path."""
+    def plain(x):
+        if isinstance(x, dict):
+            return {k: plain(v) for k, v in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [plain(v) for v in x]
+        return None if isinstance(x, float) and not math.isfinite(x) else x
+    now = datetime.now().astimezone()
+    if path is None:
+        path = os.path.join(SAVED, f"{now:%Y%m%d-%H%M%S-%f}.json")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path + ".tmp", "w") as fh:
+        json.dump(plain({"created": now.isoformat(timespec="seconds"), **result}), fh,
+                  indent=1, allow_nan=False)
+    os.replace(path + ".tmp", path)
+    return path
 
 
 def main():
@@ -580,6 +614,9 @@ def main():
                     help="with --policy: restrict to a season (repeatable)")
     ap.add_argument("--xi-weeks", type=int, default=1,
                     help="with --policy: pick the XI on the mean of this many weeks")
+    ap.add_argument("--json", nargs="?", const="", default=None, metavar="PATH",
+                    help="also save the result as JSON, by default as a new file in "
+                         "research/cache/replays/, which the dashboard reads")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
     if a.prev_prior:
@@ -600,6 +637,13 @@ def main():
         print("no seasons to replay", file=sys.stderr)
         return 1
 
+    changed = {k: v for k, v in vars(a).items()
+               if k not in ("json", "quiet") and v != ap.get_default(k)}
+
+    def keep(result):
+        if a.json is not None:
+            print(f"\nsaved to {save({'settings': changed, **result}, a.json or None)}")
+
     if a.policy:
         con.close()
         holdout = BH.resolve_holdout(a.holdout, seasons)
@@ -607,7 +651,11 @@ def main():
         got = compare_policies(names, a.season or seasons, xi_weeks=a.xi_weeks)
         print(f"points per gameweek net of hits, mean of {len(STARTS)} staggered "
               f"squads per season; holdout {holdout}\n")
-        report_policies(got, names[0], holdout)
+        rows = summarise_policies(got, names[0], holdout)
+        report_policies(rows, names[0])
+        keep({"kind": "policies", "base": names[0], "holdout": holdout,
+              "seasons": a.season or seasons, "squads": len(STARTS),
+              "gameweeks": len(got[names[0]]), "policies": rows})
         return 0
 
     if not a.quiet:
@@ -637,8 +685,11 @@ def main():
     last3 = replay(cases, prices, seasons, last3_projection, min_gain)
     oracle = oracle_and_field(cases)
     order = [s for s in seasons if any(r["season"] == s for r in model)]
-    return report(order, model, last3, oracle, verbose=not a.quiet,
-                  holdout=BH.resolve_holdout(a.holdout, order))
+    got = summarise(order, model, last3, oracle, BH.resolve_holdout(a.holdout, order))
+    code = report(got, verbose=not a.quiet)
+    if got is not None:
+        keep({"kind": "model", **got})
+    return code
 
 
 if __name__ == "__main__":

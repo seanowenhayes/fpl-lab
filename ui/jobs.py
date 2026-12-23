@@ -155,10 +155,13 @@ COMMANDS = {
     "backtest": Command("Backtest projections", CHECK, "How accurate the projections "
                         "have been this season.", ("backtest",)),
     "replay": Command("Replay decisions", CHECK, "Points the tool's decisions would have "
-                      "scored in past seasons.", ("replay",), (
+                      "scored in past seasons. Saves the result for the Model lab.",
+                      ("replay", "--json"), (
                           Choice("mode", "Transfers", (
-                              ("As advised", ()),
+                              ("One-week rule", ()),
                               ("Hold the first squad", ("--no-transfers",)),
+                              ("Planner against the one-week rule",
+                               ("--policy", "one-week", "--policy", "planner")),
                               ("Compare every policy", ("--policy", "all")))),)),
     "test": Command("Test suite", CHECK, "Run the project's own tests.", ("test",)),
 }

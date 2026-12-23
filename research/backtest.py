@@ -243,83 +243,158 @@ def replay(con, fixtures, short, gw, xg=None):
     return rows if len(rows) >= 50 else None
 
 
+def walk_forward(con, start=None, end=None, min_history=3):
+    """Replay every target gameweek.
+
+    Returns ``rows`` ({gameweek: `replay` rows}), ``skipped`` (gameweeks without
+    enough history) and ``xg`` (how many fixtures the ratings had xG for)."""
+    fixtures, short = load_fixtures(con), short_names(con)
+    gws = [g for (g,) in con.execute("SELECT DISTINCT gw FROM player_gw ORDER BY gw")]
+    xg = F.team_xg_by_fixture(con) if F.USE_XG else {}
+    out = {"rows": {}, "skipped": [], "xg": len(xg)}
+    if not gws:
+        return out
+    start = min(gws) + min_history if start is None else start
+    end = max(gws) if end is None else end
+    for gw in (g for g in gws if start <= g <= end):
+        rows = replay(con, fixtures, short, gw, xg=xg)
+        if rows is None:
+            out["skipped"].append(gw)
+        else:
+            out["rows"][gw] = rows
+    return out
+
+
+# --------------------------------------------------------------------- metrics
+MODELS = {"projection": "proj", "last-3 avg": "last3", "pts/game": "ppg"}
+BINS = [0, 1, 2, 3, 4, 5, 6, 8, 99]              # projected points
+SCORES = [-99, 1, 3, 6, 10, 999]                 # actual points, for `spread`
+MIN_BIN = 20                                     # player-gameweeks
+
+
+def flat(per_gw):
+    return [r for rows in per_gw.values() for r in rows]
+
+
+def score(rows, key="proj"):
+    """Error and rank correlation of one prediction over ``rows``."""
+    pred, act = [r[key] for r in rows], [r["actual"] for r in rows]
+    playing = [r for r in rows if r["played"]]
+    return {"rmse": rmse(pred, act), "mae": mae(pred, act), "rho": spearman(pred, act),
+            "rho_played": spearman([r[key] for r in playing],
+                                   [r["actual"] for r in playing])}
+
+
+def paired(err_a, err_b):
+    d, lo, hi, p = bootstrap_diff(err_a, err_b)
+    return {"diff": d, "lo": lo, "hi": hi, "p": p}
+
+
+def errors(rows, key="proj"):
+    return [abs(r[key] - r["actual"]) for r in rows]
+
+
+def by_bin(rows):
+    """[(low, high, rows)] by projected points, leaving out bins that are too small."""
+    bins = [(lo, hi, [r for r in rows if lo <= r["proj"] < hi])
+            for lo, hi in zip(BINS, BINS[1:])]
+    return [b for b in bins if len(b[2]) >= MIN_BIN]
+
+
+def metrics(per_gw):
+    """Everything `evaluate` prints, and what the dashboard charts."""
+    rows, weeks = flat(per_gw), []
+    for gw, week in per_gw.items():
+        cap = max(week, key=lambda r: r["proj"])
+        below = sum(1 for r in week if r["actual"] < cap["actual"])
+        top = sorted(week, key=lambda r: -r["proj"])[:10]
+        weeks.append({"gw": gw, "n": len(week),
+                      "models": {name: score(week, key) for name, key in MODELS.items()},
+                      "top10": mean([r["actual"] for r in top]),
+                      "field": mean([r["actual"] for r in week]),
+                      "captain": cap["id"], "cap": cap["actual"],
+                      "cap_pct": 100.0 * below / max(len(week) - 1, 1)})
+    err = errors(rows)
+    positions = []
+    for pos in (S.GK, S.DEF, S.MID, S.FWD):
+        grp = [r for r in rows if r["pos"] == pos]
+        if grp:
+            positions.append({"pos": pos, "n": len(grp),
+                              "proj": mean([r["proj"] for r in grp]),
+                              "actual": mean([r["actual"] for r in grp])})
+    return {
+        "n": len(rows), "weeks": weeks,
+        "models": {name: score(rows, key) for name, key in MODELS.items()},
+        # does the projection beat the baselines per player, not just in total?
+        "versus": {name: paired(err, errors(rows, key))
+                   for name, key in MODELS.items() if key != "proj"},
+        "calibration": [{"lo": lo, "hi": hi, "n": len(grp),
+                         "proj": mean([r["proj"] for r in grp]),
+                         "actual": mean([r["actual"] for r in grp]),
+                         # how many scored within each band of SCORES
+                         "spread": [sum(a <= r["actual"] < b for r in grp)
+                                    for a, b in zip(SCORES, SCORES[1:])]}
+                        for lo, hi, grp in by_bin(rows)],
+        "positions": positions,
+        # captaincy, the decision the whole model exists to get right
+        "captaincy": {"points": mean([w["cap"] for w in weeks]),
+                      "field": mean([w["field"] for w in weeks]),
+                      "uplift": mean([w["cap"] - w["field"] for w in weeks]),
+                      "percentile": mean([w["cap_pct"] for w in weeks])}}
+
+
+def compare(per_gw, other):
+    """The absolute error of ``per_gw`` less that of ``other``, on the player-gameweeks
+    both projected. Negative means ``per_gw`` is better."""
+    a, b = ({(gw, r["id"]): r for gw, rows in side.items() for r in rows}
+            for side in (per_gw, other))
+    shared = [k for k in a if k in b]
+    return {"n": len(shared), **paired(errors([a[k] for k in shared]),
+                                       errors([b[k] for k in shared]))}
+
+
 # ------------------------------------------------------------------- reporting
-def evaluate(all_rows, per_gw):
+def evaluate(per_gw):
+    got = metrics(per_gw)
     print(f"\n{'GW':>3}{'n':>5}{'RMSE':>7}{'MAE':>7}{'rho':>7}{'rho(11)':>8}"
           f"{'top10proj':>11}{'field':>7}{'cap':>7}{'cap%ile':>9}")
-    for gw, rows in per_gw.items():
-        proj = [r["proj"] for r in rows]
-        act = [r["actual"] for r in rows]
-        playing = [r for r in rows if r["played"]]
-        n = len(rows)
-        top = sorted(rows, key=lambda r: -r["proj"])[:10]
-        cap = max(rows, key=lambda r: r["proj"])
-        below = sum(1 for r in rows if r["actual"] < cap["actual"])
-        pct = 100.0 * below / max(len(rows) - 1, 1)
-        print(f"{gw:>3}{n:>5}{rmse(proj, act):>7.2f}{mae(proj, act):>7.2f}"
-              f"{spearman(proj, act):>7.3f}"
-              f"{spearman([r['proj'] for r in playing], [r['actual'] for r in playing]):>8.3f}"
-              f"{mean([r['actual'] for r in top]):>11.2f}{mean(act):>7.2f}"
-              f"{cap['actual']:>7.0f}{pct:>9.0f}")
-
-    proj = [r["proj"] for r in all_rows]
-    act = [r["actual"] for r in all_rows]
-    last3 = [r["last3"] for r in all_rows]
-    ppg = [r["ppg"] for r in all_rows]
-    playing = [r for r in all_rows if r["played"]]
+    for w in got["weeks"]:
+        m = w["models"]["projection"]
+        print(f"{w['gw']:>3}{w['n']:>5}{m['rmse']:>7.2f}{m['mae']:>7.2f}"
+              f"{m['rho']:>7.3f}{m['rho_played']:>8.3f}"
+              f"{w['top10']:>11.2f}{w['field']:>7.2f}"
+              f"{w['cap']:>7.0f}{w['cap_pct']:>9.0f}")
 
     print("\n=== Pooled over every replayed gameweek "
-          f"({len(all_rows)} player-gameweeks) ===")
+          f"({got['n']} player-gameweeks) ===")
     print(f"{'model':<10}{'RMSE':>7}{'MAE':>7}{'rho':>7}{'rho(played)':>13}")
-    for name, key in (("projection", "proj"), ("last-3 avg", "last3"), ("pts/game", "ppg")):
-        pred = [r[key] for r in all_rows]
-        pred_played = [r[key] for r in playing]
-        print(f"{name:<10}{rmse(pred, act):>7.2f}{mae(pred, act):>7.2f}"
-              f"{spearman(pred, act):>7.3f}"
-              f"{spearman(pred_played, [r['actual'] for r in playing]):>13.3f}")
-
-    # does the projection beat the baselines per player, not just in total?
-    err_proj = [abs(p - a) for p, a in zip(proj, act)]
-    for name, pred in (("last-3 avg", last3), ("pts/game", ppg)):
-        err_b = [abs(p - a) for p, a in zip(pred, act)]
-        d, lo, hi, pwin = bootstrap_diff(err_proj, err_b)
-        verdict = "better" if d < 0 else "worse"
-        print(f"  vs {name:<10} MAE diff {d:+.4f}  95% CI [{lo:+.4f}, {hi:+.4f}]"
-              f"  P(model better)={pwin:.3f}  -> {verdict}")
+    for name, m in got["models"].items():
+        print(f"{name:<10}{m['rmse']:>7.2f}{m['mae']:>7.2f}"
+              f"{m['rho']:>7.3f}{m['rho_played']:>13.3f}")
+    for name, v in got["versus"].items():
+        verdict = "better" if v["diff"] < 0 else "worse"
+        print(f"  vs {name:<10} MAE diff {v['diff']:+.4f}  "
+              f"95% CI [{v['lo']:+.4f}, {v['hi']:+.4f}]"
+              f"  P(model better)={v['p']:.3f}  -> {verdict}")
 
     print("\n=== Calibration: does a projection of 2 mean 2 points? ===")
     print(f"{'bin':<12}{'n':>7}{'pred':>8}{'actual':>8}{'bias':>8}")
-    edges = [0, 1, 2, 3, 4, 5, 6, 8, 99]
-    for lo, hi in zip(edges, edges[1:]):
-        grp = [r for r in all_rows if lo <= r["proj"] < hi]
-        if len(grp) < 20:
-            continue
-        p, a = mean([r["proj"] for r in grp]), mean([r["actual"] for r in grp])
-        print(f"{lo:>2}-{hi:<9}{len(grp):>7}{p:>8.2f}{a:>8.2f}{a - p:>+8.2f}")
+    for b in got["calibration"]:
+        print(f"{b['lo']:>2}-{b['hi']:<9}{b['n']:>7}{b['proj']:>8.2f}{b['actual']:>8.2f}"
+              f"{b['actual'] - b['proj']:>+8.2f}")
 
     print("\n=== Bias by position (actual - projected) ===")
-    for pos in (S.GK, S.DEF, S.MID, S.FWD):
-        grp = [r for r in all_rows if r["pos"] == pos]
-        if not grp:
-            continue
-        p = mean([r["proj"] for r in grp])
-        a = mean([r["actual"] for r in grp])
-        print(f"  {S.POS_NAME[pos]:<4} n={len(grp):>5}  proj {p:>5.2f}  "
-              f"actual {a:>5.2f}  bias {a - p:>+5.2f}")
+    for p in got["positions"]:
+        print(f"  {S.POS_NAME[p['pos']]:<4} n={p['n']:>5}  proj {p['proj']:>5.2f}  "
+              f"actual {p['actual']:>5.2f}  bias {p['actual'] - p['proj']:>+5.2f}")
 
-    # captaincy, the decision the whole model exists to get right
-    caps = []
-    for gw, rows in per_gw.items():
-        cap = max(rows, key=lambda r: r["proj"])
-        below = sum(1 for r in rows if r["actual"] < cap["actual"])
-        caps.append((cap["actual"], mean([r["actual"] for r in rows]),
-                     100.0 * below / max(len(rows) - 1, 1)))
-    if caps:
+    if got["weeks"]:
+        c = got["captaincy"]
         print("\n=== Captaincy (top-projection player each week) ===")
-        print(f"  mean captain points      {mean([c[0] for c in caps]):.2f}")
-        print(f"  mean field points        {mean([c[1] for c in caps]):.2f}")
-        print(f"  captain uplift           {mean([c[0] - c[1] for c in caps]):+.2f} pts/wk")
-        print(f"  mean captain percentile  {mean([c[2] for c in caps]):.0f}% of the field")
+        print(f"  mean captain points      {c['points']:.2f}")
+        print(f"  mean field points        {c['field']:.2f}")
+        print(f"  captain uplift           {c['uplift']:+.2f} pts/wk")
+        print(f"  mean captain percentile  {c['percentile']:.0f}% of the field")
         print("  (a real captain choice also weighs ownership and ceiling, not just mean)")
 
 
@@ -335,34 +410,20 @@ def main():
         print(f"no {DB} -- run python3 research/build_db.py", file=sys.stderr)
         return 1
     con = sqlite3.connect(DB)
-    fixtures = load_fixtures(con)
-    short = short_names(con)
-    gws = [g for (g,) in con.execute("SELECT DISTINCT gw FROM player_gw ORDER BY gw")]
-
-    start = a.start if a.start is not None else min(gws) + a.min_history
-    end = a.end if a.end is not None else max(gws)
-    targets = [g for g in gws if start <= g <= end]
-
-    all_rows, per_gw = [], {}
-    xg = F.team_xg_by_fixture(con) if F.USE_XG else {}
-    if xg:
-        print(f"ratings fitted on xG for {len(xg)} finished fixtures")
-    for gw in targets:
-        rows = replay(con, fixtures, short, gw, xg=xg)
-        if rows is None:
-            print(f"  GW{gw}: not enough history, skipped", file=sys.stderr)
-            continue
-        per_gw[gw] = rows
-        all_rows.extend(rows)
+    got = walk_forward(con, a.start, a.end, a.min_history)
     con.close()
-
-    if not all_rows:
+    if got["xg"]:
+        print(f"ratings fitted on xG for {got['xg']} finished fixtures")
+    for gw in got["skipped"]:
+        print(f"  GW{gw}: not enough history, skipped", file=sys.stderr)
+    per_gw = got["rows"]
+    if not per_gw:
         print("nothing to replay -- run ./weekly data first", file=sys.stderr)
         return 1
 
     print(f"replaying GW{min(per_gw)}-{max(per_gw)}: projections built only from "
           f"data before each deadline")
-    evaluate(all_rows, per_gw)
+    evaluate(per_gw)
     print("\nCaveat: availability (injury/news) cannot be reconstructed from the "
           "archive, so\nthis replay assumes everyone is fit. Ranking skill is the "
           "meaningful comparison.")

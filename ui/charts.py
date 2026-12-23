@@ -239,17 +239,59 @@ def columns(x, values, hover, xlabel, unit, name=None):
     return fig.update_xaxes(showgrid=False, type="category")
 
 
-def lines(x, series, xlabel, unit, step=False, name=None):
-    """Lines over a shared x, compared at one hover. ``series`` is {name: values}."""
+def lines(x, series, xlabel, unit, step=False, name=None, slots=(0, 1, 2)):
+    """Lines over a shared x, compared at one hover. ``series`` is {name: values}.
+
+    ``slots`` are the colours, so a model keeps its own across charts."""
     t = theme(name)
     fig = go.Figure([go.Scatter(
         x=x, y=values, name=label, mode="lines+markers",
-        line=dict(color=t["series"][k], width=2, shape="hv" if step else "linear",
+        line=dict(color=t["series"][slots[k]], width=2, shape="hv" if step else "linear",
                   dash=("solid", "dash", "dot")[k]),
         marker_size=8, hovertemplate="%{y:.2f}") for k, (label, values)
         in enumerate(series.items())])
     style(fig, x=xlabel, y=unit, height=280, name=name)
     return fig.update_layout(hovermode="x unified", showlegend=len(series) > 1)
+
+
+def calibration(groups, x, y, name=None, slots=(0, 1, 2)):
+    """Predicted against actual means, with a dotted line where they are equal.
+
+    ``groups`` is {model: rows}, a row being a dict of ``x``, ``y`` and ``hover``."""
+    t = theme(name)
+    top = max(v for rows in groups.values() for r in rows for v in (r["x"], r["y"]))
+    fig = go.Figure(go.Scatter(x=[0, top], y=[0, top], mode="lines", name="Perfect",
+                               hoverinfo="skip",
+                               line=dict(color=t["muted"], width=1, dash="dot")))
+    for k, (label, rows) in enumerate(groups.items()):
+        fig.add_trace(go.Scatter(
+            x=[r["x"] for r in rows], y=[r["y"] for r in rows], name=label,
+            mode="lines+markers", line=dict(color=t["series"][slots[k]], width=2),
+            marker=dict(size=9, symbol=("circle", "square", "diamond")[k]),
+            customdata=[r["hover"] for r in rows],
+            hovertemplate="%{customdata}<extra></extra>"))
+    style(fig, x=x, y=y, height=340, name=name)
+    return fig.update_layout(legend=dict(y=1.02, yanchor="bottom"))
+
+
+def intervals(rows, unit, name=None):
+    """Differences with their 95% intervals, first row on top, against a line at zero.
+
+    A row is (label, difference, low, high). An interval that crosses the line
+    could be chance."""
+    t = theme(name)
+    fig = go.Figure(go.Scatter(
+        x=[d for _, d, _, _ in rows], y=[label for label, *_ in rows],
+        mode="markers", marker=dict(size=11, color=t["series"][0]),
+        error_x=dict(type="data", symmetric=False, thickness=2, width=5,
+                     color=t["series"][0], array=[hi - d for _, d, _, hi in rows],
+                     arrayminus=[d - lo for _, d, lo, _ in rows]),
+        customdata=[f"<b>{label}</b><br>{d:+.2f}, 95% interval {lo:+.2f} to {hi:+.2f}"
+                    for label, d, lo, hi in rows],
+        hovertemplate="%{customdata}<extra></extra>"))
+    style(fig, x=unit, height=90 + 40 * len(rows), name=name)
+    fig.add_vline(0, line=dict(color=t["muted"], width=1, dash="dot"), layer="below")
+    return fig.update_yaxes(autorange="reversed", showgrid=False)
 
 
 def show(fig, key=None, **kw):
