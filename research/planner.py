@@ -201,6 +201,46 @@ def verdict(week, ft, max_hits, name, el):
     return f"no transfer. Bank it ({min(ft + 1, FT_CAP)} free next week)."
 
 
+def prepare(boot, fixtures, gw=None, horizon=5, pool=40):
+    """Everything the solver needs for your squad. Fast; solves nothing."""
+    gw = gw or next(e["id"] for e in boot["events"] if e["is_next"])
+    gws = [g for g in range(gw, gw + horizon) if g <= 38]
+    el = {e["id"]: e for e in boot["elements"]}
+
+    per_gw = [P.project(boot, fixtures, g)[0] for g in gws]
+    proj = {i: [w.get(i, 0.0) for w in per_gw] for i in el}
+    mean = {i: sum(v) / len(v) for i, v in proj.items()}
+
+    squad, bank, _paid, meta = P.load_squad(None)
+    ft = meta.get("ft")
+    players = {i: {"pos": el[i]["element_type"], "club": el[i]["team"],
+                   "price": el[i]["now_cost"]}
+               for i in candidate_pool(boot["elements"], mean, squad, pool)}
+    return {"gw": gw, "gws": gws, "players": players, "proj": proj, "squad": squad,
+            "bank": bank, "selling": meta.get("selling") or {},
+            "ft": 1 if ft is None else ft, "ft_known": ft is not None,
+            "source": meta["source"]}
+
+
+def solve(case, decay=0.9, bench_weight=0.1, max_hits=0):
+    """The plan and the do-nothing line for a :func:`prepare` case, or None.
+
+    ``points`` and ``hold_points`` are projected points over the horizon, net of
+    hits. Records nothing: only `main` writes advice to the journal.
+    """
+    args = (case["players"], case["proj"], case["squad"], case["bank"],
+            case["selling"], case["ft"], len(case["gws"]))
+    kw = dict(decay=decay, bench_weight=bench_weight, max_hits=max_hits)
+    best = plan(*args, **kw)
+    hold = plan(*args, allow_transfers=False, **kw)
+    if best is None or hold is None:
+        return None
+    return {"weeks": best["weeks"], "hold_weeks": hold["weeks"],
+            "points": (sum(w["xi_pts"] for w in best["weeks"])
+                       - 4 * sum(w["hits"] for w in best["weeks"])),
+            "hold_points": sum(w["xi_pts"] for w in hold["weeks"])}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--horizon", type=int, default=5)
@@ -216,33 +256,19 @@ def main():
 
     boot = P.get("/bootstrap-static/")
     fixtures = P.get("/fixtures/")
-    gw = a.gw or next(e["id"] for e in boot["events"] if e["is_next"])
-    gws = [g for g in range(gw, gw + a.horizon) if g <= 38]
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
 
-    per_gw = [P.project(boot, fixtures, g)[0] for g in gws]
-    proj = {i: [w.get(i, 0.0) for w in per_gw] for i in el}
-    mean = {i: sum(v) / len(v) for i, v in proj.items()}
-
-    squad, bank, _paid, meta = P.load_squad(None)
-    ft0 = meta.get("ft")
-    if ft0 is None:
-        ft0 = 1
+    case = prepare(boot, fixtures, a.gw, a.horizon, a.pool)
+    gw, gws, ft0 = case["gw"], case["gws"], case["ft"]
+    if not case["ft_known"]:
         print("free transfers unknown (no snapshot): assuming 1")
-    selling = meta.get("selling") or {}
-    pool = candidate_pool(boot["elements"], mean, squad, a.pool)
-    players = {i: {"pos": el[i]["element_type"], "club": el[i]["team"],
-                   "price": el[i]["now_cost"]} for i in pool}
 
-    print(f"planning GW{gws[0]}-{gws[-1]} | {len(pool)} candidates | bank "
-          f"{bank / 10:.1f}m | {ft0} FT | decay {a.decay} | state: {meta['source']}",
+    print(f"planning GW{gws[0]}-{gws[-1]} | {len(case['players'])} candidates | bank "
+          f"{case['bank'] / 10:.1f}m | {ft0} FT | decay {a.decay} | state: {case['source']}",
           flush=True)
-    kw = dict(decay=a.decay, bench_weight=a.bench_weight, max_hits=a.max_hits)
-    best = plan(players, proj, squad, bank, selling, ft0, len(gws), **kw)
-    hold = plan(players, proj, squad, bank, selling, ft0, len(gws),
-                allow_transfers=False, **kw)
-    if best is None or hold is None:
+    best = solve(case, a.decay, a.bench_weight, a.max_hits)
+    if best is None:
         print("no feasible plan", file=sys.stderr)
         return 1
 
@@ -250,14 +276,13 @@ def main():
         return f"{el[i]['web_name']} ({short[el[i]['team']]})"
 
     print(f"\n{'GW':<5}{'FT':>4}{'hits':>6}{'XI pts':>8}{'hold':>7}  moves / captain")
-    for t, (wk, hw) in enumerate(zip(best["weeks"], hold["weeks"])):
+    for t, (wk, hw) in enumerate(zip(best["weeks"], best["hold_weeks"])):
         moves = ", ".join(f"{name(o)} -> {name(i)}"
                           for o, i in zip(sorted(wk["out"], key=lambda x: el[x]["element_type"]),
                                           sorted(wk["in"], key=lambda x: el[x]["element_type"])))
         print(f"{gws[t]:<5}{wk['ft']:>4.0f}{-4 * wk['hits']:>6}{wk['xi_pts']:>8.2f}"
               f"{hw['xi_pts']:>7.2f}  {moves or 'bank'} | C {el[wk['captain']]['web_name']}")
-    gain = sum(w["xi_pts"] for w in best["weeks"]) - 4 * sum(w["hits"] for w in best["weeks"])
-    base = sum(w["xi_pts"] for w in hold["weeks"])
+    gain, base = best["points"], best["hold_points"]
     print(f"\nplan {gain:.1f} vs hold {base:.1f} projected points over "
           f"{len(gws)} GWs, net of hits ({gain - base:+.1f})")
     first = best["weeks"][0]

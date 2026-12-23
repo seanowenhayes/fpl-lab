@@ -1,0 +1,89 @@
+"""Everything a page reads: the two databases, the snapshot and the FPL API.
+
+Read-only by construction. Both databases open with ``mode=ro``, so a page
+cannot write to `journal.db`, which cannot be regenerated. `journal.connect()`
+and `journal.entry_picks()` can write, so pages must not call them.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import sys
+
+import pandas as pd
+import streamlit as st
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RESEARCH = os.path.join(ROOT, "research")
+if RESEARCH not in sys.path:
+    sys.path.insert(0, RESEARCH)
+
+import projection as P  # noqa: E402
+import refresh_state as RS  # noqa: E402
+
+FPL_DB = os.path.join(ROOT, "fpl.db")
+JOURNAL_DB = os.path.join(ROOT, "journal.db")
+API_TTL = 300                   # seconds
+
+
+class Unavailable(Exception):
+    """Data a page needs is missing. The message says how to get it."""
+
+
+def query(sql, params=(), path=None):
+    """Run a read-only query and return a DataFrame, or raise `Unavailable`."""
+    path = path or FPL_DB
+    name = os.path.basename(path)
+    if not os.path.exists(path):
+        raise Unavailable(f"{name} does not exist yet. Run ./weekly data to build it.")
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        return pd.read_sql_query(sql, con, params=params)
+    except (pd.errors.DatabaseError, sqlite3.Error) as e:
+        if any(s in str(e) for s in ("no such table", "no such column", "locked")):
+            raise Unavailable(f"{name} is incomplete or being rebuilt ({e}). "
+                              "Wait a few seconds, or run ./weekly data.") from e
+        raise
+    finally:
+        con.close()
+
+
+@st.cache_data(ttl=API_TTL, show_spinner="Reading the FPL API…")
+def api(path):
+    """One FPL API payload, kept for five minutes."""
+    try:
+        return P.get(path)
+    except (OSError, ValueError) as e:
+        raise Unavailable(f"The FPL API did not answer ({e}). "
+                          "Check your connection and reload.") from e
+
+
+def bootstrap():
+    return api("/bootstrap-static/")
+
+
+def fixtures():
+    return api("/fixtures/")
+
+
+def refresh():
+    """Forget cached reads. Call after a data job, or from a Reload button."""
+    st.cache_data.clear()
+
+
+def snapshot():
+    """`refresh_state.load_status()`, or raise `Unavailable`."""
+    got = RS.load_status()
+    if got is None:
+        raise Unavailable("There is no snapshot of your team yet. Run ./weekly refresh, "
+                          "then ./weekly install.")
+    return got
+
+
+def coverage(path=None):
+    """Rows per table, for one database."""
+    names = query("SELECT name FROM sqlite_master WHERE type = 'table' "
+                  "AND name NOT LIKE 'sqlite_%' ORDER BY name", path=path)["name"]
+    return pd.DataFrame([{"table": n, "rows": int(query(
+        f'SELECT COUNT(*) AS n FROM "{n}"', path=path)["n"][0])} for n in names],
+        columns=["table", "rows"])
