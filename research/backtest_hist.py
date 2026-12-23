@@ -99,6 +99,21 @@ def load_season(con, season):
     return short, fixtures, rows, xg
 
 
+def actuals_by_gw(rows):
+    """{gw: {element: (points, minutes)}}, summed over a double gameweek.
+
+    ``player_gw_hist`` has one row per *match*, so assigning by gameweek keeps
+    only the last match of a double. That understated 666 player-gameweeks in
+    the xG seasons until 2026-12-23.
+    """
+    out = {}
+    for eid, gw, tp, mins, _team, _pos in rows:
+        week = out.setdefault(gw, {})
+        pts0, mins0 = week.get(eid, (0, 0))
+        week[eid] = (pts0 + tp, mins0 + mins)
+    return out
+
+
 def team_games_before(fixtures, gw):
     out = {}
     for f in fixtures:
@@ -165,18 +180,21 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
         if not gws:
             continue
         by_player = {}
-        by_gw_actual = {}
+        by_gw_actual = actuals_by_gw(rows)
         for eid, gw, tp, mins, team, pos in rows:
             by_player.setdefault(eid, []).append((gw, tp, mins, team, pos))
-            by_gw_actual.setdefault(gw, {})[eid] = (tp, mins)
 
         n_made = 0
         for gw in gws:
             if len([g for g in gws if g < gw]) < min_history:
                 continue
 
-            elements, last3_src, form = [], {}, {}
+            elements, last3_src, form, roster = [], {}, {}, {}
             for eid, hist in by_player.items():
+                listed = [p for p in hist if p[0] <= gw]
+                if listed:
+                    now = max(listed, key=lambda p: p[0])
+                    roster[eid] = (now[3], pos_int(now[4]))
                 past = [(g, tp, mins, team, pos) for g, tp, mins, team, pos in hist
                         if g < gw]
                 if not past:
@@ -227,6 +245,10 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
                                       xg_weight=xg_weight),
                 "short": short,
                 "elements": elements,
+                # {id: (club, position)} for everyone listed by this deadline,
+                # including players yet to feature: a legal squad needs them
+                # as bench fillers.
+                "roster": roster,
                 "fixtures": fixtures,
                 "team_games": games,
                 "prior": prior,
@@ -248,7 +270,7 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
 _RAW_CACHE = {}
 
 
-def raw_projections(case, shrink_k, min_prior):
+def raw_projections(case, shrink_k, min_prior, gw=None):
     """project_with at (k, min_prior) with form blending disabled.
 
     Cached: the sweep visits the same constant pair once and reuses it for every
@@ -258,30 +280,45 @@ def raw_projections(case, shrink_k, min_prior):
     """
     params = F.current_params(shrink_k=shrink_k, min_prior=min_prior,
                               form_blend=0.0)
-    key = (case["key"],) + F.astuple(params)
+    gw = case["gw"] if gw is None else gw
+    key = (case["key"], gw) + F.astuple(params)
     hit = _RAW_CACHE.get(key)
     if hit is not None:
         return hit
     proj, *_ = F.project_with(case["rat"], case["short"], case["elements"],
-                              case["fixtures"], case["gw"],
+                              case["fixtures"], gw,
                               team_games=case["team_games"],
                               prior_totals=case.get("prior"), params=params)
     _RAW_CACHE[key] = proj
     return proj
 
 
-def project(case, shrink_k=None, min_prior=None, form_blend=None):
-    """{element: projected points} with form blended exactly as project_with does."""
+def playing(case, gw=None):
+    """Teams with a fixture in ``gw`` (default: the case's own gameweek)."""
+    return set(F.gw_fixtures(case["fixtures"], case["gw"] if gw is None else gw))
+
+
+def project(case, shrink_k=None, min_prior=None, form_blend=None, gw=None):
+    """{element: projected points} with form blended exactly as project_with does.
+
+    ``gw`` projects a later gameweek from the same information, for planning.
+    It uses the final fixture list, so a double or blank is visible a little
+    earlier than it was announced.
+    """
     k = F.SHRINK_K if shrink_k is None else shrink_k
     p = F.MIN_PRIOR if min_prior is None else min_prior
     b = F.FORM_BLEND if form_blend is None else form_blend
-    raw = raw_projections(case, k, p)
+    raw = raw_projections(case, k, p, gw)
     if not b:
         return raw
     out = {}
+    teams = playing(case, gw)
     for e in case["elements"]:
         eid = e["id"]
         v = raw.get(eid, 0.0)
+        if e["team"] not in teams:
+            out[eid] = 0.0             # a blank: form cannot score either
+            continue
         if case["team_games"].get(e["team"], 1) >= F.FORM_MIN_GAMES:
             v = (1.0 - b) * v + b * case["form"][eid]
         out[eid] = max(0.0, v)

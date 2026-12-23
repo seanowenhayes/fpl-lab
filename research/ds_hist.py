@@ -35,6 +35,7 @@ import io
 import os
 import sqlite3
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -124,14 +125,19 @@ def set_elements(db, rows, gw):
     db.commit()
 
 
-def replay_season(src, season, min_history=3, verbose=True):
-    """{gw: {code: ds projection}} for every replayable gameweek of a season."""
+def replay_season(src, season, min_history=3, verbose=True, part=(0, 1)):
+    """{gw: {code: ds projection}} for every replayable gameweek of a season.
+
+    ``part=(i, n)`` replays every n-th gameweek starting at the i-th. Each one
+    rebuilds ``elements`` from scratch, so they are independent of each other.
+    """
     db, rows = season_db(src, season)
     gws = sorted({r[1] for r in rows})
     out = {}
     try:
         for gw in gws:
-            if sum(1 for g in gws if g < gw) < min_history:
+            before = sum(1 for g in gws if g < gw)
+            if before < min_history or before % part[1] != part[0]:
                 continue
             set_elements(db, rows, gw)
             try:
@@ -147,6 +153,27 @@ def replay_season(src, season, min_history=3, verbose=True):
         db.close()
     if verbose:
         print(f"  {season}: {len(out)} gameweeks", flush=True)
+    return out
+
+
+def _replay_part(args):
+    season, min_history, part = args
+    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    try:
+        return season, replay_season(con, season, min_history, False, part)
+    finally:
+        con.close()
+
+
+def replay_parallel(seasons, min_history, jobs):
+    """{(season, gw): projections}, spread over ``jobs`` processes."""
+    parts = [(s, min_history, (i, jobs)) for s in seasons for i in range(jobs)]
+    out = {}
+    with ProcessPoolExecutor(jobs) as pool:
+        for season, weeks in pool.map(_replay_part, parts):
+            out.update({(season, gw): proj for gw, proj in weeks.items()})
+    for s in seasons:
+        print(f"  {s}: {sum(1 for k in out if k[0] == s)} gameweeks", flush=True)
     return out
 
 
@@ -218,6 +245,8 @@ def main():
     ap.add_argument("--no-replay", action="store_true",
                     help="skip the decision replay")
     ap.add_argument("--min-gain", type=float, default=R.DEFAULT_MIN_GAIN)
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2),
+                    help="processes for the ds_model replay")
     a = ap.parse_args()
 
     con = sqlite3.connect(DB)
@@ -226,10 +255,7 @@ def main():
     seasons = a.season or sorted(s for s, n in counts.items()
                                  if n >= 30 and s in BH.XG_SEASONS)
     print(f"ds_model replay: {', '.join(seasons)}", flush=True)
-    ds = {}
-    for s in seasons:
-        for gw, proj in replay_season(con, s, a.min_history).items():
-            ds[(s, gw)] = proj
+    ds = replay_parallel(seasons, a.min_history, a.jobs)
     cases = BH.build_cases(con, seasons, min_history=a.min_history,
                            verbose=False, xg_weight=1.0)
     prices = R.load_prices(con, seasons) if not a.no_replay else None

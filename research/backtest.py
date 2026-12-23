@@ -37,6 +37,8 @@ import os
 import sqlite3
 import sys
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
@@ -93,15 +95,14 @@ def mae(pred, actual):
 
 def bootstrap_diff(err_a, err_b, iters=2000, seed=7):
     """95% CI for mean(err_a) - mean(err_b). Negative => a is better."""
-    import random
-    rng = random.Random(seed)
-    d = [a - b for a, b in zip(err_a, err_b)]
+    d = np.asarray(err_a, dtype=float) - np.asarray(err_b, dtype=float)
     n = len(d)
     if n < 30:
-        return mean(d), float("nan"), float("nan"), float("nan")
-    boots = sorted(mean([d[rng.randrange(n)] for _ in range(n)]) for _ in range(iters))
-    return mean(d), boots[int(0.025 * iters)], boots[int(0.975 * iters)], \
-        sum(1 for b in boots if b < 0) / iters
+        return mean(list(d)), float("nan"), float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    boots = np.sort([d[rng.integers(0, n, n)].mean() for _ in range(iters)])
+    return float(d.mean()), float(boots[int(0.025 * iters)]), \
+        float(boots[int(0.975 * iters)]), float((boots < 0).mean())
 
 
 # ------------------------------------------------------------------------ data
@@ -165,13 +166,12 @@ def actuals(con, gw):
 
 def last3_before(con, gw):
     """Mean points over the player's last up-to-3 gameweeks before ``gw``."""
-    out = {}
+    hist = {}
     for eid, pts in con.execute(
-            "SELECT element_id, total_points FROM player_gw p WHERE gw < ? "
-            "AND (SELECT COUNT(*) FROM player_gw q WHERE q.element_id = p.element_id "
-            "     AND q.gw < ? AND q.gw >= p.gw) <= 3", (gw, gw)):
-        out.setdefault(eid, []).append(pts)
-    return {eid: mean(v) for eid, v in out.items()}
+            "SELECT element_id, total_points FROM player_gw WHERE gw < ? "
+            "ORDER BY element_id, gw", (gw,)):
+        hist.setdefault(eid, []).append(pts)
+    return {eid: mean(v[-3:]) for eid, v in hist.items()}
 
 
 def ratings_before(con, short, gw, xg=None, half_life=None):

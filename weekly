@@ -9,7 +9,9 @@
 #   ./weekly backtest     is the projection engine any good? (walk-forward)
 #   ./weekly replay       score the decisions, not the forecasts (points/GW)
 #   ./weekly ds [args]    decision-support model (add --backtest to score it)
-#   ./weekly plan [args]  multi-gameweek transfer plan (banking, hits)
+#   ./weekly review [gw]  advice vs your picks vs actual (--all for the total)
+#   ./weekly plan [args]  the transfer verdict with other settings
+#   ./weekly moves [args] every 1- and 2-transfer alternative, priced
 #   ./weekly test         run the test suite
 #   ./weekly team|lineup|transfers|chips|bench|wildcard  one section only
 set -euo pipefail
@@ -20,12 +22,18 @@ case "${1:-}" in
   install)         python3 research/refresh_state.py --install
                    python3 research/build_db.py ;;
   status)          python3 research/refresh_state.py --status ;;
-  data)            python3 research/build_db.py ;;
+  data)            python3 research/build_db.py
+                   # the archive is optional: the live tools do not need it
+                   python3 research/ingest_history.py --current -q ||
+                     echo "past-season archive not refreshed" >&2 ;;
   backtest)        python3 research/backtest.py ;;
   replay)          shift || true
                    python3 research/decision_replay.py "$@" ;;
+  review)          python3 research/journal.py "$@" ;;
   plan)            shift || true
                    python3 research/planner.py "$@" ;;
+  moves)           shift || true
+                   python3 research/transfers.py "$@" ;;
   ds)              shift || true
                    python3 research/ds_model.py "$@" ;;
   test)            python3 -m unittest discover -s tests ;;
@@ -33,6 +41,6 @@ case "${1:-}" in
                    python3 research/week.py --only "$1" ;;
   "")              python3 research/week.py ;;
   -h|--help|help)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
   *)               echo "unknown command: $1" >&2; exit 1 ;;
 esac

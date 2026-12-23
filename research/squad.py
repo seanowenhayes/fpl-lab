@@ -44,10 +44,9 @@ FORMATIONS = (
     (5, 2, 3),
 )
 # What best_xi may pick from. Autosubs and legality checks always use
-# FORMATIONS, which is the rule; selection is narrower. Letting the model pick
-# 5-2-3 cost 0.6 pts/GW in the decision replay (+3.01 vs +3.64, lower in both
-# seasons where it changed anything): a mean-only third forward beat a third
-# midfielder on paper and lost on the pitch. See FINDINGS "5-2-3".
+# FORMATIONS, which is the rule; selection is narrower. Allowing 5-2-3 makes no
+# clear difference in the decision replay (+0.28 pts/GW, inside the noise), so
+# it stays out. See FINDINGS "The replay, corrected".
 SELECT_FORMATIONS = tuple(f for f in FORMATIONS if f != (5, 2, 3))
 
 # Whether the armband may go to a goalkeeper. The mean-only captain can land on
@@ -281,6 +280,13 @@ def optimise_squad(players, budget, max_per_team=3, fixed=(), max_changes=None,
             squad = _greedy_init(players, budget, max_per_team, fixed_players, cheap)
     if squad is None:
         squad = _greedy_init(players, budget, max_per_team, [], cheap)
+    if squad is None and not fixed_set:
+        # Stars-first can spend into a corner: the completion cost it reserves
+        # ignores the club limit. Start from the cheapest legal squad instead
+        # and let the annealing upgrade it.
+        by_cost = [dict(p, proj=-p["cost"]) for p in players]
+        start = _greedy_init(by_cost, budget, max_per_team, [], cheap)
+        squad = [by_id[p["id"]] for p in start] if start else None
     if squad is None or not allowed({p["id"] for p in squad}):
         # no legal squad can honour the budget/limit constraints
         return [], 0.0

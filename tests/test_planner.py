@@ -33,6 +33,20 @@ def transfers(result):
     return sum(len(w["in"]) for w in result["weeks"])
 
 
+class TestVerdict(unittest.TestCase):
+    def line(self, week, ft, max_hits=0):
+        el = {1: {"element_type": 3}, 2: {"element_type": 3}}
+        return PL.verdict({"in": [], "out": [], "hits": 0, **week}, ft, max_hits, str, el)
+
+    def test_one_instruction_for_every_case(self):
+        self.assertEqual(self.line({"in": [2], "out": [1]}, 1), "1 -> 2 (free)")
+        self.assertEqual(self.line({"in": [2], "out": [1], "hits": 1}, 0, 1),
+                         "1 -> 2 for -4")
+        self.assertIn("hits are off", self.line({}, 0))
+        self.assertIn("Bank it (3 free", self.line({}, 2))
+        self.assertIn("Bank it (5 free", self.line({}, 5))
+
+
 class TestPlanner(unittest.TestCase):
     def solve(self, players, proj, squad, ft0, horizon, bank=0, **kw):
         kw.setdefault("decay", 1.0)

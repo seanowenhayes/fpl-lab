@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import chips as C  # noqa: E402
 from projection import get  # noqa: E402
 
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
@@ -72,24 +73,20 @@ def header():
     snap = json.load(open(SNAPSHOT))
     age = time.time() - os.path.getmtime(SNAPSHOT)
     t = snap["transfers"]
-    chips = snap.get("chips", {})
+    chips = C.in_gameweek(snap.get("chips"), boot["chips"], nxt["id"] if nxt else 38)
     live = [k if v == "available" else f"{k} (blocked this GW)"
-            for k, v in chips.items()
-            if v == "available" or str(v).startswith("blocked")]
+            for k, v in chips.items() if C.held(v)]
     print(f"state  : snapshot {age / 3600:.1f}h old | picks updated "
           f"{(snap.get('picks_last_updated') or '?')[:16]}")
     ft_left = max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0)
     print(f"money  : bank £{t['bank'] / 10:.1f}m | squad £{t['value'] / 10:.1f}m "
           f"| free transfers {ft_left} (limit {t.get('limit')} - made {t.get('made')})")
-    if int(t.get("cost") or 0) != 0:
-        print(f"         API reports cost={t.get('cost')} but the transfers page shows the "
-              f"real figure -- trust the page, not this field")
     print(f"chips  : {', '.join(live) if live else 'none available'}")
 
     if age > 86400:
         print("\n  !! snapshot is over a day old -- refresh before acting:")
         print("     python3 research/refresh_state.py --snippet  then  --install")
-    if nxt and t.get("limit") in (0, None) and (datetime.fromisoformat(
+    if nxt and ft_left == 0 and (datetime.fromisoformat(
             nxt["deadline_time"].replace("Z", "+00:00")) - now).total_seconds() < 86400:
         print("\n  !! no free transfers and the deadline is close")
     print()
@@ -133,7 +130,8 @@ def render_squad(snap):
 def run(title, args):
     print(f"\n{'#' * 78}\n# {title}\n{'#' * 78}")
     sys.stdout.flush()          # keep our banner ahead of the child's output
-    r = subprocess.run([PY, "-u"] + args, cwd=ROOT)
+    r = subprocess.run([PY, "-u"] + args, cwd=ROOT,
+                       env={**os.environ, "FPL_JOURNAL": "1"})   # record the advice
     sys.stdout.flush()
     if r.returncode != 0:
         print(f"  (exited {r.returncode})", file=sys.stderr)
@@ -155,8 +153,7 @@ def main():
         run("LINEUP -- apply the model's XI, armband and bench",
             ["research/lineup.py"])
     if only in (None, "transfers"):
-        run("TRANSFERS -- 1 premium vs 2 players",
-            ["research/transfers.py", "--top", "6"])
+        run("TRANSFERS -- the verdict", ["research/planner.py"])
     if only in (None, "chips"):
         run("CHIP CALENDAR", ["research/chip_calendar.py"])
     if only in (None, "bench"):

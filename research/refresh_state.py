@@ -29,6 +29,10 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from chips import from_payload  # noqa: E402
+
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
 ENTRY = json.load(open(os.path.join(os.path.dirname(HERE), ".fpl.json")))["entry_id"]
 
@@ -54,18 +58,6 @@ def normalise(raw: dict) -> dict:
             "is_captain": p.get("is_captain", False),
             "is_vice_captain": p.get("is_vice_captain", False),
         })
-    chips = {}
-    for c in raw.get("chips", []):
-        status = c.get("status_for_entry")
-        played = c.get("played_by_entry") or []
-        if status == "available":
-            chips[c["name"]] = "available"
-        elif played:
-            chips[c["name"]] = f"played@{','.join(map(str, played))}"
-        else:
-            # Not played, just blocked (e.g. another chip is active this GW).
-            # week.py treats only the exact string "available" as usable.
-            chips[c["name"]] = f"blocked ({status})"
     t = raw.get("transfers", {})
     return {
         "_source": "browser fetch of /api/my-team/",
@@ -73,8 +65,12 @@ def normalise(raw: dict) -> dict:
         "picks_last_updated": raw.get("picks_last_updated"),
         "transfers": {k: t.get(k) for k in ("cost", "status", "limit", "made", "bank", "value")},
         "picks": picks,
-        "chips": chips,
+        "chips": from_payload(raw.get("chips")),
     }
+
+
+def ft_left(t):
+    return max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0)
 
 
 def validate(snap: dict) -> list[str]:
@@ -113,10 +109,14 @@ def status():
     print(f"  captured      : {snap.get('_captured') or 'unknown'}")
     print(f"  picks updated : {snap.get('picks_last_updated') or 'unknown'}")
     print(f"  bank          : £{t['bank'] / 10:.1f}m   squad £{t['value'] / 10:.1f}m")
-    print(f"  free transfers: {t['limit']}   transfers made this GW: {t['made']}")
-    if t.get('cost'):
-        print(f"  (cost {t['cost']} reported for the gameweek being scored, not a hit ahead of you)")
-    print(f"  chips         : {snap.get('chips')}")
+    print(f"  free transfers: {ft_left(t)} left ({t['limit']} - {t['made']} made)"
+          + ("" if ft_left(t) else "   the next transfer costs 4 points"))
+    rows = snap.get("chips") or []
+    if isinstance(rows, dict):
+        rows = [{"name": n, "status": st} for n, st in rows.items()]
+    print("  chips         : " + ", ".join(
+        f"{c['name']} {c['status']}" + (f" (GW{c['start']}-{c['stop']})" if c.get("stop") else "")
+        for c in rows))
     if age > 86400:
         print("  WARNING: older than a day -- refresh before trusting it")
     return 0
@@ -143,7 +143,7 @@ def install(path=None):
     json.dump(snap, open(SNAPSHOT, "w"), indent=2)
     t = snap["transfers"]
     print(f"installed {src} -> {SNAPSHOT}")
-    print(f"  bank £{t['bank'] / 10:.1f}m | FT {t['limit']} | hit {t['cost']} "
+    print(f"  bank £{t['bank'] / 10:.1f}m | FT {ft_left(t)} "
           f"| picks updated {snap['picks_last_updated']}")
     try:
         os.remove(src)

@@ -15,10 +15,12 @@ import argparse
 import json
 import math
 import os
+import re
 import sqlite3
 import sys
 import urllib.request
 from dataclasses import astuple, dataclass, replace  # noqa: F401
+from datetime import date, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -268,14 +270,53 @@ def gw_fixtures(fixtures, gw):
     return out
 
 
-def availability(e):
+RETURN_DATE = re.compile(r"(?:Suspended until|Expected back) (\d{1,2} [A-Z][a-z]{2})\b")
+
+
+def gameweek_clock(events, gw):
+    """None for the next gameweek (or an unknown one), else that gameweek's
+    deadline date. :func:`availability` reads news only past next week."""
+    ev = next((x for x in events if x["id"] == gw), None)
+    nxt = next((x for x in events if x.get("is_next")), None)
+    if ev is None or nxt is None or gw <= nxt["id"]:
+        return None
+    return date.fromisoformat(ev["deadline_time"][:10])
+
+
+def return_date(news, near):
+    """The date in FPL's news line, in whichever year is closest to ``near``."""
+    m = RETURN_DATE.search(news or "")
+    if not m:
+        return None
+    options = []
+    for year in (near.year - 1, near.year, near.year + 1):
+        try:
+            options.append(datetime.strptime(f"{m[1]} {year}", "%d %b %Y").date())
+        except ValueError:                       # 29 Feb in a common year
+            pass
+    return min(options, key=lambda d: abs(d - near), default=None)
+
+
+def availability(e, on=None):
     """Probability a player features, from FPL's own status fields.
+
+    FPL's percentage is about the *next* gameweek. For later ones pass ``on``,
+    the deadline date: a dated absence ends on its date, a doubt is assumed
+    resolved, and an absence with no date (or a transfer away) stays out.
 
     ``chance_of_playing_next_round`` is published as 0/25/50/75 for doubtful
     players, so use it directly instead of collapsing everyone who isn't
     "available" to a flat 35%.
     """
     chance = e.get("chance_of_playing_next_round")
+    if on is not None:
+        if e.get("status") == "u":
+            return 0.0
+        back = return_date(e.get("news"), on)
+        if back is not None:
+            return 1.0 if on >= back else 0.0
+        if chance is not None:
+            return 1.0 if float(chance) > 0 else 0.0
     if chance is not None:
         return max(0.0, min(float(chance), 100.0) / 100.0)
     return 1.0 if e.get("status", "a") == "a" else 0.0
@@ -286,11 +327,12 @@ def project(boot, fixtures, gw):
     rat, short = build_ratings(boot, fixtures)
     prior = prev_season_totals() if PREV_PRIOR else None
     return project_with(rat, short, boot["elements"], fixtures, gw,
-                        prior_totals=prior)
+                        prior_totals=prior,
+                        on=gameweek_clock(boot["events"], gw))
 
 
 def project_with(rat, short, elements, fixtures, gw, team_games=None,
-                 prior_totals=None, params=None):
+                 prior_totals=None, params=None, on=None):
     """Project one gameweek given ratings, team names and a player snapshot.
 
     Split out from :func:`project` so the backtest can feed it a *leak-free*
@@ -299,6 +341,7 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
     finished fixtures in ``fixtures``; pass it explicitly when replaying.
     ``prior_totals`` ({id: (points, minutes)} last season) is used only when
     ``prev_prior`` is on. ``params`` defaults to :func:`current_params`.
+    ``on`` is the deadline date when ``gw`` is beyond the next gameweek.
     """
     q = params or current_params()
     by_team = gw_fixtures(fixtures, gw)
@@ -377,7 +420,7 @@ def project_with(rat, short, elements, fixtures, gw, team_games=None,
         form = e.get("form")
         if form not in (None, "") and q.form_blend and tg >= q.form_min_games:
             pts = (1.0 - q.form_blend) * pts + q.form_blend * float(form)
-        proj[e["id"]] = max(0.0, pts * availability(e))
+        proj[e["id"]] = max(0.0, pts * availability(e, on))
     return proj, by_team, short, mean_cs, mean_lam, css, lams
 
 
@@ -419,8 +462,7 @@ def load_squad(entry, gw=None):
         ft_left = max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0)
         return ids, bank, paid, {"source": "snapshot", "selling": sells,
                                  "ft": ft_left, "ft_raw": t.get("limit"),
-                                 "made": t.get("made"), "cost_api": t.get("cost"),
-                                 "hit": snap["transfers"]["cost"],
+                                 "made": t.get("made"),
                                  "chips": snap.get("chips", {}),
                                  "updated": snap.get("picks_last_updated")}
     # no snapshot: fall back to the newest gameweek the public picks endpoint has
@@ -437,7 +479,7 @@ def load_squad(entry, gw=None):
         pass
     return ([p["element"] for p in picks["picks"]], hist["bank"], purchases,
             {"source": "public picks (STALE)", "selling": {},
-             "ft": None, "hit": None, "chips": {}, "updated": None})
+             "ft": None, "chips": {}, "updated": None})
 
 
 def sell_price(now_cost, paid):

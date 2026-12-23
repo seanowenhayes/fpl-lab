@@ -24,7 +24,8 @@ One loop, every gameweek. Refresh state first, then analyse.
 That's it. `./weekly team|lineup|transfers|chips|bench|wildcard` runs one
 section only, `./weekly backtest` grades the projection engine against finished
 gameweeks, `./weekly replay` scores the decisions the tool would have made,
-`./weekly ds` runs the alternative decision-support model (`./weekly ds
+`./weekly plan` and `./weekly moves` show the transfer planner and its
+alternatives, `./weekly review` looks back, `./weekly ds` runs the alternative decision-support model (`./weekly ds
 --backtest` grades it on the current season), and `./weekly status` shows
 snapshot age, bank, free transfers and chips.
 
@@ -47,14 +48,31 @@ API, so the analysis still runs without a fresh snapshot — it just falls back
 to the public picks endpoint, which lags a gameweek once you've transferred,
 and says `STALE` in the header when it does.
 
-A full run is ~5 seconds and needs no network beyond the FPL API.
+A full run is ~8 seconds and needs no network beyond the FPL API.
+
+### Looking back
+
+`fpl.db` is rebuilt every time, so it only knows today. `journal.db` keeps what
+cannot be recovered later: availability, news, prices, projections and your
+squad at each `./weekly data`, and the advice each `./weekly` gave. It is
+append-only and gitignored. **Back it up, and never delete it.**
+
+```
+./weekly review          # last finished gameweek: advice vs you vs actual
+./weekly review 17       # one gameweek
+./weekly review --all    # running total
+```
+
+The review splits points into XI, captain and transfers, and only uses advice
+recorded before the deadline. Your team comes from FPL's public picks. Run
+`./weekly data` after the last match so the gameweek counts as finished.
 
 ## The database
 
 `fpl.db` is a SQLite mirror of everything, so you can query it yourself:
 
 ```
-./weekly data                              # rebuild (~2 seconds)
+./weekly data                              # rebuild, refetch this season (~10 seconds)
 ./sql "SELECT * FROM v_squad"              # one query
 ./sql                                       # interactive shell
 ```
@@ -64,10 +82,10 @@ gameweek history, de-vigged odds.
 
 | table | rows | what |
 |---|---|---|
-| `teams` / `elements` / `events` / `fixtures` | 20 / 667 / 38 / 380 | current-season snapshots |
-| `player_gw` | 6,562 | one row per player per gameweek, current season |
-| `player_gw_hist` | 142,912 | the same, six seasons back (2021/22 →), keyed on `elements.code` |
-| `matches` | 1,960 | results + closing odds, 2021/22 → 2026/27 |
+| `teams` / `elements` / `events` / `fixtures` | 20 / 686 / 38 / 380 | current-season snapshots |
+| `player_gw` | ~10,600 | one row per player per gameweek, current season |
+| `player_gw_hist` | ~145,600 | the same, six seasons back (2021/22 →), keyed on `elements.code` |
+| `matches` | ~2,060 | results + closing odds, 2021/22 → 2026/27 |
 | `my_squad` / `my_state` / `my_chips` | 15 / 6 / 4 | your account |
 
 Views: `v_squad` (your 15 priced and ranked), `v_form` (per-player aggregates
@@ -89,7 +107,7 @@ SELECT (SELECT web_name FROM v_captain_board
 ```
 
 Per-gameweek data comes from `/event/{gw}/live/`, which returns every player in
-a single call — 7 requests instead of 700 `element-summary` calls, which is why
+a single call — one request per gameweek instead of 700 `element-summary` calls, which is why
 the rebuild is fast. `./weekly install` rebuilds the database too, so
 `my_squad` stays in sync with your transfers.
 
@@ -103,6 +121,7 @@ python3 research/ingest_history.py --status          # coverage + integrity
 python3 research/ingest_history.py                   # 2021/22 → now
 python3 research/ingest_history.py --from 2016-17    # no xG before 2022/23
 python3 research/ingest_history.py --rebuild         # refetch + reload
+python3 research/ingest_history.py --current         # this season only
 ```
 
 It reads the vaastav/Fantasy-Premier-League archive, caches the ~230 CSVs under
@@ -140,7 +159,7 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 - `week.py` — the weekly driver behind `./weekly`. Header (deadline, snapshot
   age, free transfers, chips) then squad, transfers, chips, bench, wildcard.
 - `refresh_state.py` — `--snippet`, `--install`, `--status` for account state.
-- `squad.py` — squad mechanics shared by every tool: the seven legal
+- `squad.py` — squad mechanics shared by every tool: the eight legal
   formations, best XI + captain + vice + bench, and a squad optimiser
   (simulated annealing) for wildcards and transfers.
 - `wildcard.py` — the best 15 you could own from scratch inside your budget,
@@ -165,11 +184,12 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
   against the shipped model on identical player-gameweeks, plus a decision
   replay of the two head to head.
 - `planner.py` (`./weekly plan`) — solves the next N gameweeks at once as a
-  MILP: when to bank a free transfer, when a -4 pays, and the order of moves.
-  Decay and bench weight are untested guesses; act on this week's row only.
-- `transfers.py` — enumerates every legal 1- and 2-transfer variant,
-  projects the next N gameweeks, picks best XI and captain, and prints a
-  HOLD / do-it verdict. `--top`, `--horizon`, `--gw`.
+  MILP. This is the transfer verdict in `./weekly`; act on this week's row only.
+- `policies.py` — the transfer rules `decision_replay.py --policy` compares.
+- `transfers.py` (`./weekly moves`) — prices every legal 1- and 2-transfer
+  variant over the next N gameweeks. Alternatives, not the verdict. `--top`, `--horizon`, `--gw`.
+- `journal.py` (`./weekly review`) — the append-only record behind the review.
+- `chips.py` — which chip set is in play in a given gameweek.
 - `barry_upgrade.py` — scans every affordable bench upgrade and computes
   break-even against a -4 hit. `--hit`, `--horizon`.
 - `chip_calendar.py` — ranks gameweeks for Triple Captain and Free Hit and
@@ -179,8 +199,9 @@ Model in one line: an expanding Maher-style attack/defence rating gives each
 team a goal expectancy and a clean-sheet probability per fixture; player rates
 are shrunk toward positional means, scaled by expected minutes, adjusted by the
 fixture multiplier, then blended with the player's own last-five-gameweek form.
-Availability follows FPL's `chance_of_playing_next_round` rather than a flat
-status flag.
+Availability follows FPL's `chance_of_playing_next_round` for the next gameweek.
+Later gameweeks read the return date in FPL's news ("Suspended until 30 Dec"),
+assume a doubt is resolved, and keep a player out when there is no date.
 
 The ratings are fitted on **team xG, not goals** — `team_xg_by_fixture` sums the
 individual player xG already in `player_gw`, with a per-fixture fallback to goals
@@ -225,12 +246,12 @@ exist before 2023/24, so this is the longest clean window:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection | **2.44** | **1.50** | **0.547** | **0.301** |
-| last-3 average | 2.67 | 1.61 | 0.544 | 0.264 |
-| points per game | 2.51 | 1.60 | 0.480 | 0.294 |
+| projection | **2.50** | **1.50** | **0.568** | **0.324** |
+| last-3 average | 2.76 | 1.65 | 0.544 | 0.263 |
+| points per game | 2.61 | 1.65 | 0.480 | 0.293 |
 
-Paired bootstrap: the projection beats the last-3 average by 0.103 MAE, 95% CI
-[0.095, 0.111], model better in 100% of resamples.
+Paired bootstrap: the projection beats the last-3 average by 0.143 MAE, 95% CI
+[0.134, 0.152], model better in 100% of resamples.
 
 The shipped model fits its ratings on **xG**, so the three xG seasons are the
 configuration that actually runs — `--xg-weight 1` replays it, and it is the one
@@ -238,9 +259,9 @@ to compare against the row above:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection (xG, 2023/24–2025/26) | 2.44 | **1.50** | **0.551** | **0.318** |
-| last-3 average | 2.66 | 1.60 | 0.560 | 0.273 |
-| points per game | 2.50 | 1.59 | 0.491 | 0.304 |
+| projection (xG, 2023/24–2025/26) | **2.47** | **1.50** | **0.563** | **0.330** |
+| last-3 average | 2.71 | 1.62 | 0.560 | 0.273 |
+| points per game | 2.56 | 1.62 | 0.491 | 0.303 |
 
 ```bash
 python3 research/backtest_hist.py            # five seasons, current constants
@@ -285,9 +306,9 @@ what a squad total adds up; under it `MIN_PRIOR = 24` is an interior optimum and
 no played-only workaround is needed. (Poisson deviance would also target the
 mean, but FPL points can be negative.) The sweep now ranks by RMSE.
 
-`--form-blend 0` still gives the fixtures-only view, and every transfer
-recommendation prints what the move is worth with form switched off — if the
-gain vanishes, the move is a form bet, not a transfer.
+`--form-blend 0` still gives the fixtures-only view, and `./weekly moves`
+prints what the best move is worth with form switched off — if the gain
+vanishes, the move is a form bet, not a transfer.
 
 ### Does any of that improve the decisions?
 
@@ -297,33 +318,38 @@ gameweeks with the real constraints — 100.0m budget, 2/5/5/3, three per club,
 prices from `player_gw_hist.value`, half-profit selling, free transfers banking
 to 5 — and scores what the tool would have told you, using FPL's autosub rules.
 
-| | model | last-3 | delta | 95% CI | P |
-|---|---|---|---|---|---|
-| selection only, no transfers | 48.35 | 44.65 | **+3.70** | [+1.71, +5.76] | 1.000 |
-| with transfers (threshold +1.5) | **55.04** | 51.43 | **+3.61** | [+1.03, +6.17] | 0.997 |
+| points per gameweek, net of hits | all | 2025-26 holdout |
+|---|---|---|
+| last-3 averages, one-week rule | 53.40 | 50.64 |
+| the model, one-week rule | 55.72 | 54.29 |
+| **the model, planner (shipped)** | **57.48** | **55.61** |
+| the planner with hits allowed | - | 53.94 |
 
-Three seasons, three rows: +2.89, +2.14, +5.80. Against a hindsight ceiling of
-151.6/GW the tool leaves 64% on the table, which is what you would expect — the
-ceiling knows every haul in advance and ignores budget.
+The planner beats the one-week rule by +1.76, 95% CI [+0.27, +3.30], so it gives
+the transfer verdict. On the holdout alone the gain is +1.32 and not conclusive.
+Hits lost points on both the tuning seasons and the holdout, so they are off by default.
 
-The replay earned its keep immediately by finding that the transfer threshold
-the tool had been using (`+0.5` projected XI points) was too eager. Measured
-pts/GW by threshold: `0.0 → 54.57`, `0.5 → 54.24`, `1.0 → 54.98`,
-`1.5 → 55.04`, `2.0 → 54.42`, `3.0 → 52.38`. It now defaults to 1.5; the old
-value cost about 0.8 pts/GW, roughly 30 over a season.
+```bash
+./weekly replay                                        # model vs last-3, one squad a season
+./weekly replay --policy one-week --policy planner     # compare rules (~3 minutes)
+```
 
-Both rows assume every player is available, because injury and team news cannot
-be reconstructed. Absolute points are an upper bound; the deltas are the
-useful part. Note that the replay sets the model's own XI every week — it never
-bench a player it rates — so `./weekly lineup` is what makes the +3.61
-achievable in your actual team rather than only in the replay.
+`--policy` averages five staggered squads per season, because a single squad's
+luck swamps a one-point difference. These figures were corrected on 2026-12-23;
+older ones came from a replay that allowed illegal transfers.
+
+Every row assumes every player is available, because injury and team news cannot
+be reconstructed. Absolute points are an upper bound; the differences are the
+useful part. The replay fields the model's own XI every week, so `./weekly
+lineup` is what makes the gain achievable in your actual team.
 
 See `research/FINDINGS.md`.
 
 ## Tests
 
 ```bash
-./test                          # 99 tests, stdlib unittest, no network
+pip install -r requirements.txt
+./test                          # stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```
@@ -342,7 +368,7 @@ importantly — the backtest never reading the gameweek it predicts.
     python3 .agents/skills/fpl-ownership-movers/scripts/movers.py --top 10
     python3 .agents/skills/fpl-captain-stats/scripts/analyze_captain_stats.py
 
-All scripts use only the Python standard library and cache API responses for
+The skill scripts use only the Python standard library and cache API responses for
 5 minutes in `$TMPDIR/fpl_skill_cache`.
 
 ## Default entry id
