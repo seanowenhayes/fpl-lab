@@ -6,7 +6,7 @@
 
 ## Shared rules (every agent)
 - **Stack:** Python 3.12, Streamlit 1.61.1, Plotly 6.9.0. No JavaScript front end. Localhost only.
-- **Layout:** UI code lives in `ui/` (`app.py`, `pages/`, `data.py`, `charts.py`, `jobs.py`). Models stay in `research/`.
+- **Layout:** UI code lives in `ui/` (`app.py`, `views/`, `data.py`, `charts.py`, `jobs.py`). Do not name a folder `pages/`: Streamlit would open its files without `app.py`. Models stay in `research/`.
 - **One source of numbers:** never copy model logic into `ui/` or parse printed text. Split a script into a function that returns data and a `main()` that prints it. Terminal output must stay identical.
 - **Never write to `journal.db` from a page.** Open both databases with `mode=ro`. Do not call `journal.connect()` or `journal.entry_picks()` from a page, because both can write. Keep `record_advice` calls in each script's `main()`.
 - **Never delete or rebuild `journal.db`.** It cannot be regenerated. Tests use temporary databases, never the real ones.

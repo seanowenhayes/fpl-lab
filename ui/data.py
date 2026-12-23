@@ -20,6 +20,7 @@ if RESEARCH not in sys.path:
 
 import projection as P  # noqa: E402
 import refresh_state as RS  # noqa: E402
+from ui import jobs  # noqa: E402
 
 FPL_DB = os.path.join(ROOT, "fpl.db")
 JOURNAL_DB = os.path.join(ROOT, "journal.db")
@@ -34,6 +35,8 @@ def query(sql, params=(), path=None):
     """Run a read-only query and return a DataFrame, or raise `Unavailable`."""
     path = path or FPL_DB
     name = os.path.basename(path)
+    if path == FPL_DB and jobs.rebuilding():
+        raise Unavailable(f"{name} is being rebuilt. It will be back in a few seconds.")
     if not os.path.exists(path):
         raise Unavailable(f"{name} does not exist yet. Run ./weekly data to build it.")
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
@@ -69,6 +72,30 @@ def fixtures():
 def refresh():
     """Forget cached reads. Call after a data job, or from a Reload button."""
     st.cache_data.clear()
+
+
+_rebuild = None                 # the last rebuild whose results the cache may hold
+
+
+def forget_old_reads():
+    """Clear the cache once after each rebuild job, whichever page or tab ran it."""
+    global _rebuild
+    last = jobs.last_rebuild()
+    if last != _rebuild:
+        _rebuild = last
+        refresh()
+
+
+def half_built():
+    """True when fpl.db exists but a rebuild stopped before filling it.
+
+    The rebuild commits its rows together at the end, so one table is enough."""
+    if not os.path.exists(FPL_DB):
+        return False
+    try:
+        return query("SELECT COUNT(*) AS n FROM teams")["n"][0] == 0
+    except Unavailable:
+        return True
 
 
 def snapshot():
