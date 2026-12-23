@@ -26,6 +26,7 @@ import chip_calendar as CC  # noqa: E402
 import chips as C  # noqa: E402
 import decision_replay as D  # noqa: E402
 import ds_model as DS  # noqa: E402
+import journal as J  # noqa: E402
 import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
 import projection as P  # noqa: E402
@@ -432,6 +433,26 @@ def replays():
         if isinstance(got, dict) and got.get("kind") in ("model", "policies"):
             out[name] = got
     return out
+
+
+def review():
+    """The advice against you, as `./weekly review --all` works it out, but from
+    the picks that command has already saved: this fetches and writes none.
+
+    ``rows`` are the reviewed gameweeks and ``unsaved`` the finished ones whose
+    picks are not saved yet. ``waiting`` lists the others: {gw, lineup, moves}."""
+    with connect() as db, connect(JOURNAL_DB) as con:
+        finished, every = J.deadlines(db), J.deadlines(db, finished=False)
+        gws = J.advised(con)
+        saved = {g: json.loads(b) for g, b in con.execute("SELECT gw, body FROM entry_picks")}
+        ready = [g for g in gws if g in finished and g in saved]
+        moves = api(f"/entry/{RS.ENTRY}/transfers/") if ready else []
+        return {
+            "rows": J.reviews(con, db, ready, saved.get, moves),
+            "unsaved": [g for g in gws if g in finished and g not in saved],
+            "waiting": [{"gw": g, "lineup": J.advice_before(con, "lineup", g, every[g]),
+                         "moves": J.advice_before(con, "transfers", g, every[g])}
+                        for g in gws if g in every and g not in finished]}
 
 
 def coverage(path=None):
