@@ -1040,6 +1040,44 @@ def replay_gw(con, gw):
     return rows
 
 
+def walk_forward(con, start=None, end=None, min_history=3):
+    """`replay_gw` for every target gameweek, refitted from scratch each time.
+
+    Returns ``rows`` ({gameweek: rows}) and ``skipped`` ({gameweek: why}).
+    Raises RuntimeError when there is nothing to replay.
+    """
+    have = {r[0] for r in con.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('player_gw_hist', 'fixtures_hist', 'teams_hist')")}
+    if len(have) < 3:
+        raise RuntimeError("history tables missing -- run:\n"
+                           "  python3 research/ingest_history.py")
+    gws = sorted({g for (g,) in con.execute(
+        "SELECT DISTINCT gw FROM player_gw ORDER BY gw")})
+    if not gws:
+        raise RuntimeError("no finished gameweeks -- run ./weekly data")
+    n_prior = {gw: sum(1 for g in gws if g < gw) for gw in gws}
+    start = gws[0] + min_history if start is None else start
+    end = gws[-1] if end is None else end
+    targets = [g for g in gws
+               if start <= g <= end and n_prior[g] >= min_history]
+    if not targets:
+        raise RuntimeError("nothing to replay: no target gameweek has enough history")
+
+    out = {"rows": {}, "skipped": {}}
+    for gw in targets:
+        try:
+            rows = replay_gw(con, gw)
+        except RuntimeError as exc:
+            out["skipped"][gw] = str(exc)
+            continue
+        if rows is None:
+            out["skipped"][gw] = "not enough history, skipped"
+        else:
+            out["rows"][gw] = rows
+    return out
+
+
 def backtest(con, start=None, end=None, min_history=3):
     """Score the model the same way the shipped projection is scored.
 
@@ -1050,49 +1088,21 @@ def backtest(con, start=None, end=None, min_history=3):
     """
     import backtest as B
 
-    have = {r[0] for r in con.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' "
-        "AND name IN ('player_gw_hist', 'fixtures_hist', 'teams_hist')")}
-    if len(have) < 3:
-        print("history tables missing -- run:\n"
-              "  python3 research/ingest_history.py", file=sys.stderr)
+    try:
+        got = walk_forward(con, start, end, min_history)
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
         return 1
-
-    gws = sorted({g for (g,) in con.execute(
-        "SELECT DISTINCT gw FROM player_gw ORDER BY gw")})
-    if not gws:
-        print("no finished gameweeks -- run ./weekly data", file=sys.stderr)
-        return 1
-    n_prior = {gw: sum(1 for g in gws if g < gw) for gw in gws}
-    start = gws[0] + min_history if start is None else start
-    end = gws[-1] if end is None else end
-    targets = [g for g in gws
-               if start <= g <= end and n_prior[g] >= min_history]
-    if not targets:
-        print("nothing to replay: no target gameweek has enough history",
-              file=sys.stderr)
-        return 1
-
-    all_rows, per_gw = [], {}
-    for gw in targets:
-        try:
-            rows = replay_gw(con, gw)
-        except RuntimeError as exc:
-            print(f"  GW{gw}: {exc}", file=sys.stderr)
-            continue
-        if rows is None:
-            print(f"  GW{gw}: not enough history, skipped", file=sys.stderr)
-            continue
-        per_gw[gw] = rows
-        all_rows.extend(rows)
-
-    if not all_rows:
+    for gw, why in got["skipped"].items():
+        print(f"  GW{gw}: {why}", file=sys.stderr)
+    per_gw = got["rows"]
+    if not per_gw:
         print("nothing to replay -- run ./weekly data first", file=sys.stderr)
         return 1
 
     print(f"replaying GW{min(per_gw)}-{max(per_gw)}: DS model projections built "
           f"only from data before each deadline")
-    B.evaluate(all_rows, per_gw)
+    B.evaluate(per_gw)
     print("\nCaveat: availability (injury/news) and prices cannot be "
           "reconstructed from the\narchive, so this replay assumes everyone is "
           "fit. Ranking skill is the meaningful\ncomparison, not the absolute "

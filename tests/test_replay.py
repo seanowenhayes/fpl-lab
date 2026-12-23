@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "research"))
@@ -200,6 +203,57 @@ class TestTransferStep(unittest.TestCase):
             self.assertIn(move["out"], outs)
 
 
+class TestSeveralMoves(unittest.TestCase):
+    def test_a_player_bought_and_sold_again_leaves_only_the_net_move(self):
+        """The squad used to keep the middle player too, which made sixteen."""
+        squad = list(range(1, 16))
+        pos = {i: p for i, p in zip(squad, [GK] * 2 + [DEF] * 5 + [MID] * 5 + [FWD] * 3)}
+        pos |= {20: DEF, 21: DEF}
+        st = D.PO.State(squad, 0, {}, 5, pos, {i: i for i in pos}, {i: 50 for i in pos}, {})
+        steps = iter([{"out": 3, "in": 20, "gain": 1.0, "bank": 0},
+                      {"out": 20, "in": 21, "gain": 1.0, "bank": 0}, None])
+        with mock.patch.object(D, "transfer_step", lambda *a: next(steps)):
+            got = D.PO.best_moves(st, {}, lambda gain, free: True, 5)
+        self.assertEqual(got, ([(3, 21)], 0))
+
+
+class TestSaved(unittest.TestCase):
+    def results(self):
+        def rows(pts):
+            return [{"season": s, "gw": g, "pts": pts + g, "subs": 0, "cap_pts": 5.0}
+                    for s in "AB" for g in (1, 2)]
+        oracle = [{"season": s, "gw": g, "oracle": 150.0, "field": 30.0}
+                  for s in "AB" for g in (1, 2)]
+        return D.summarise(["A", "B"], rows(50.0), rows(45.0), oracle, holdout="B")
+
+    def test_a_saved_replay_holds_what_was_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(D, "SAVED", os.path.join(tmp, "new")):
+                path = D.save({"kind": "model", "gap": float("nan"), **self.results()})
+            with open(path) as fh:
+                got = json.load(fh)
+        self.assertIsNone(got["gap"], "NaN is not JSON")
+        self.assertEqual(got["total"]["versus"], [5.0, 5.0, 5.0, 1.0])
+        self.assertEqual([(s["season"], s["n"], s["model"]) for s in got["seasons"]],
+                         [("A", 2, 51.5), ("B", 2, 51.5)])
+        self.assertEqual((got["holdout"], got["tuning"]["n"], len(got["weeks"])), ("B", 2, 4))
+
+    def test_replays_with_nothing_in_common_fail(self):
+        row = {"season": "A", "gw": 1, "pts": 1.0, "subs": 0, "cap_pts": 1.0}
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(D.report(D.summarise(["A"], [row], [{**row, "gw": 2}], [])), 1)
+
+    def test_policies_are_compared_with_the_first(self):
+        got = {"a": {("A", 1): [50, 1, 0], ("B", 1): [40, 0, 0]},
+               "b": {("A", 1): [53, 2, 1], ("B", 1): [41, 0, 0]}}
+        base, other = D.summarise_policies(got, "a", "B")
+        self.assertEqual((base["all"], base["tune"], base["hold"]), (45, 50, 40))
+        self.assertEqual(base["versus"], {})
+        self.assertEqual({k: v[0] for k, v in other["versus"].items()},
+                         {"all": 2, "tune": 3, "hold": 1})
+        self.assertEqual((other["moves"], other["hits"]), (1, 0.5))
+
+
 class TestReportAlignment(unittest.TestCase):
     def test_replays_covering_different_weeks_are_compared_on_the_intersection(self):
         """The two replays can skip different weeks; zipping would misalign them."""
@@ -211,7 +265,7 @@ class TestReportAlignment(unittest.TestCase):
         err = io.StringIO()
         out = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-            rc = D.report(["S"], model, last3, oracle)
+            rc = D.report(D.summarise(["S"], model, last3, oracle))
         self.assertEqual(rc, 0)
         self.assertIn("different gameweeks", err.getvalue())
         # only GW2 is shared, so last-3's 40.0 must pair with model's 60.0
@@ -235,7 +289,7 @@ class TestHoldout(unittest.TestCase):
                   for s in ("A", "B")]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            D.report(["A", "B"], model, last3, oracle, holdout="B")
+            D.report(D.summarise(["A", "B"], model, last3, oracle, holdout="B"))
         text = out.getvalue()
         self.assertIn("in-sample delta : +15.00", text)
         self.assertIn("holdout delta   : +5.00", text)
