@@ -281,6 +281,13 @@ def optimise_squad(players, budget, max_per_team=3, fixed=(), max_changes=None,
             squad = _greedy_init(players, budget, max_per_team, fixed_players, cheap)
     if squad is None:
         squad = _greedy_init(players, budget, max_per_team, [], cheap)
+    if squad is None and not fixed_set:
+        # Stars-first can spend into a corner: the completion cost it reserves
+        # ignores the club limit. Start from the cheapest legal squad instead
+        # and let the annealing upgrade it.
+        by_cost = [dict(p, proj=-p["cost"]) for p in players]
+        start = _greedy_init(by_cost, budget, max_per_team, [], cheap)
+        squad = [by_id[p["id"]] for p in start] if start else None
     if squad is None or not allowed({p["id"] for p in squad}):
         # no legal squad can honour the budget/limit constraints
         return [], 0.0

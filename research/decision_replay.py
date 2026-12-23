@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import sqlite3
 import sys
 
@@ -69,12 +70,9 @@ MAX_PER_TEAM = 3
 FT_LIMIT = 5
 DEFAULT_MIN_GAIN = 1.5   # projected XI points a transfer must add to be taken.
                          # Measured on 105 gameweeks, model pts/GW by threshold:
-                         #   0.0 54.57 | 0.5 54.24 | 1.0 54.98 | 1.5 55.04
-                         #   2.0 54.42 | 2.5 53.63 | 3.0 52.38
-                         # 1.0-1.5 is a plateau; 0.5 is measurably too eager,
-                         # taking moves whose projected gain is inside the noise,
-                         # and 2.5+ is too strict. The previous 0.5 was a guess
-                         # and cost roughly 0.8 pts/GW, ~30 over a season.
+                         #   0.0 57.32 | 0.5 57.43 | 1.0 56.85 | 1.5 57.12
+                         #   2.0 58.18 | 2.5 56.03 | 3.0 52.30
+                         # 0 to 2 is flat within noise; 3.0 is too strict.
 CANDIDATES_PER_POS = 40  # search width: top-N by projection at each position
 
 
@@ -251,24 +249,28 @@ def transfer_step(squad, bank, paid, proj, pos_of, club_of, price_of, min_gain):
 
 
 # ----------------------------------------------------------------------- replay
+def follow_roster(pos_of, club_of, roster):
+    """Bring the maps up to one deadline: the club moves with the player, the
+    position is fixed for the season, as FPL fixes it."""
+    for i, (club, pos) in roster.items():
+        club_of[i] = club
+        pos_of.setdefault(i, pos)
+
+
 def replay(cases, prices, seasons, proj_fn, min_gain):
     """One season-by-season replay; returns per-gameweek records."""
-    pos_of, club_of = {}, {}
-    for case in cases:
-        for e in case["elements"]:
-            pos_of[e["id"]] = e["element_type"]
-            club_of[e["id"]] = e["team"]
-
     records = []
     for season in seasons:
         season_cases = [c for c in cases if c["season"] == season]
         if not season_cases:
             continue
+        pos_of, club_of = {}, {}      # per season: both change between seasons
         price_hist = prices.get(season, {})
         squad, bank, paid, ft = [], BUDGET, {}, 1
         for case in season_cases:
             gw = case["gw"]
             proj = proj_fn(case)
+            follow_roster(pos_of, club_of, case["roster"])
             price_of = {i: price_at(price_hist, i, gw) for i in pos_of}
 
             if not squad:
@@ -334,6 +336,19 @@ def oracle_and_field(cases):
 
 
 # -------------------------------------------------------------------- reporting
+def paired_ci(diffs, draws=4000, seed=7):
+    """(mean, lo, hi, P(mean > 0)) by bootstrap over gameweeks.
+
+    Gameweeks are resampled as if independent. They are not quite: each season
+    is one chain of squads, so read a borderline interval as wider than printed.
+    """
+    rng = random.Random(seed)
+    n = len(diffs)
+    means = sorted(sum(rng.choices(diffs, k=n)) / n for _ in range(draws))
+    return (sum(diffs) / n, means[int(0.025 * draws)],
+            means[int(0.975 * draws) - 1], sum(m > 0 for m in means) / draws)
+
+
 def report(seasons, model, last3, oracle, verbose=True, holdout=None):
     """Compare replays keyed by (season, gameweek), never by list position.
 
@@ -410,6 +425,9 @@ def report(seasons, model, last3, oracle, verbose=True, holdout=None):
               f"{tot['s'] / n:>6.2f}{tot['c'] / n:>7.2f}")
         print(f"\nmodel vs last-3 : {mp - bp:+.2f} pts/GW "
               f"({(mp - bp) * 38:+.1f} over a 38-gameweek season)")
+        _d, lo, hi, pw = paired_ci([km[k]["pts"] - kb[k]["pts"] for k in shared])
+        print(f"                  95% CI [{lo:+.2f}, {hi:+.2f}], "
+              f"P(model better)={pw:.3f}")
         print(f"regret vs oracle: {orc - mp:.2f} pts/GW "
               f"({(orc - mp) / orc * 100:.0f}% of the ceiling left on the table)")
         print(f"autosubs        : {tot['s'] / n:.2f} per gameweek")

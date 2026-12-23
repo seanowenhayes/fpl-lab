@@ -99,6 +99,21 @@ def load_season(con, season):
     return short, fixtures, rows, xg
 
 
+def actuals_by_gw(rows):
+    """{gw: {element: (points, minutes)}}, summed over a double gameweek.
+
+    ``player_gw_hist`` has one row per *match*, so assigning by gameweek keeps
+    only the last match of a double. That understated 666 player-gameweeks in
+    the xG seasons until 2026-12-23.
+    """
+    out = {}
+    for eid, gw, tp, mins, _team, _pos in rows:
+        week = out.setdefault(gw, {})
+        pts0, mins0 = week.get(eid, (0, 0))
+        week[eid] = (pts0 + tp, mins0 + mins)
+    return out
+
+
 def team_games_before(fixtures, gw):
     out = {}
     for f in fixtures:
@@ -165,18 +180,21 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
         if not gws:
             continue
         by_player = {}
-        by_gw_actual = {}
+        by_gw_actual = actuals_by_gw(rows)
         for eid, gw, tp, mins, team, pos in rows:
             by_player.setdefault(eid, []).append((gw, tp, mins, team, pos))
-            by_gw_actual.setdefault(gw, {})[eid] = (tp, mins)
 
         n_made = 0
         for gw in gws:
             if len([g for g in gws if g < gw]) < min_history:
                 continue
 
-            elements, last3_src, form = [], {}, {}
+            elements, last3_src, form, roster = [], {}, {}, {}
             for eid, hist in by_player.items():
+                listed = [p for p in hist if p[0] <= gw]
+                if listed:
+                    now = max(listed, key=lambda p: p[0])
+                    roster[eid] = (now[3], pos_int(now[4]))
                 past = [(g, tp, mins, team, pos) for g, tp, mins, team, pos in hist
                         if g < gw]
                 if not past:
@@ -227,6 +245,10 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
                                       xg_weight=xg_weight),
                 "short": short,
                 "elements": elements,
+                # {id: (club, position)} for everyone listed by this deadline,
+                # including players yet to feature: a legal squad needs them
+                # as bench fillers.
+                "roster": roster,
                 "fixtures": fixtures,
                 "team_games": games,
                 "prior": prior,

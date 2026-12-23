@@ -225,12 +225,12 @@ exist before 2023/24, so this is the longest clean window:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection | **2.44** | **1.50** | **0.547** | **0.301** |
-| last-3 average | 2.67 | 1.61 | 0.544 | 0.264 |
-| points per game | 2.51 | 1.60 | 0.480 | 0.294 |
+| projection | **2.50** | **1.52** | **0.557** | **0.324** |
+| last-3 average | 2.76 | 1.65 | 0.544 | 0.263 |
+| points per game | 2.61 | 1.65 | 0.480 | 0.293 |
 
-Paired bootstrap: the projection beats the last-3 average by 0.103 MAE, 95% CI
-[0.095, 0.111], model better in 100% of resamples.
+Paired bootstrap: the projection beats the last-3 average by 0.123 MAE, 95% CI
+[0.115, 0.131], model better in 100% of resamples.
 
 The shipped model fits its ratings on **xG**, so the three xG seasons are the
 configuration that actually runs — `--xg-weight 1` replays it, and it is the one
@@ -238,9 +238,9 @@ to compare against the row above:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection (xG, 2023/24–2025/26) | 2.44 | **1.50** | **0.551** | **0.318** |
-| last-3 average | 2.66 | 1.60 | 0.560 | 0.273 |
-| points per game | 2.50 | 1.59 | 0.491 | 0.304 |
+| projection (xG, 2023/24–2025/26) | **2.47** | **1.51** | 0.556 | **0.330** |
+| last-3 average | 2.71 | 1.62 | **0.560** | 0.273 |
+| points per game | 2.56 | 1.62 | 0.491 | 0.303 |
 
 ```bash
 python3 research/backtest_hist.py            # five seasons, current constants
@@ -299,23 +299,23 @@ to 5 — and scores what the tool would have told you, using FPL's autosub rules
 
 | | model | last-3 | delta | 95% CI | P |
 |---|---|---|---|---|---|
-| selection only, no transfers | 48.35 | 44.65 | **+3.70** | [+1.71, +5.76] | 1.000 |
-| with transfers (threshold +1.5) | **55.04** | 51.43 | **+3.61** | [+1.03, +6.17] | 0.997 |
+| selection only, no transfers | 45.67 | 44.94 | +0.72 | [-0.71, +2.12] | 0.834 |
+| with transfers (threshold +1.5) | **57.12** | 52.71 | **+4.41** | [+1.70, +7.20] | 1.000 |
 
-Three seasons, three rows: +2.89, +2.14, +5.80. Against a hindsight ceiling of
-151.6/GW the tool leaves 64% on the table, which is what you would expect — the
-ceiling knows every haul in advance and ignores budget.
+Three seasons with transfers: +5.34, +1.86, +6.03. The edge comes from weekly
+transfers and captaincy; holding one squad all season shows no clear gain.
+Against a hindsight ceiling of 154.9/GW the tool leaves 63% on the table, which
+is what you would expect: the ceiling knows every haul and ignores budget.
 
-The replay earned its keep immediately by finding that the transfer threshold
-the tool had been using (`+0.5` projected XI points) was too eager. Measured
-pts/GW by threshold: `0.0 → 54.57`, `0.5 → 54.24`, `1.0 → 54.98`,
-`1.5 → 55.04`, `2.0 → 54.42`, `3.0 → 52.38`. It now defaults to 1.5; the old
-value cost about 0.8 pts/GW, roughly 30 over a season.
+The replay is also how thresholds get judged. Anything from 0 to +2.0 scores
+the same within noise and +3.0 is clearly too strict, so the default stays 1.5.
+(These figures were corrected on 2026-12-23: earlier ones counted only one
+match of a double gameweek. See `research/FINDINGS.md`.)
 
 Both rows assume every player is available, because injury and team news cannot
 be reconstructed. Absolute points are an upper bound; the deltas are the
 useful part. Note that the replay sets the model's own XI every week — it never
-bench a player it rates — so `./weekly lineup` is what makes the +3.61
+bench a player it rates — so `./weekly lineup` is what makes the +4.41
 achievable in your actual team rather than only in the replay.
 
 See `research/FINDINGS.md`.
@@ -323,7 +323,7 @@ See `research/FINDINGS.md`.
 ## Tests
 
 ```bash
-./test                          # 99 tests, stdlib unittest, no network
+./test                          # stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
 ```
