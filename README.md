@@ -38,6 +38,30 @@ A job keeps running if you close the page or stop the dashboard. Status shows
 the season, your squad and the databases.
 `docs/ui-plan.md` lists what comes next.
 
+### Refreshing your team from Chrome
+
+The extension in `extension/` replaces the snippet and the install step. While
+`./weekly ui` is running, loading any page on the FPL site sends your team to the
+dashboard. A changed team is installed as a job, which rebuilds `fpl.db`. An
+unchanged one only updates when it was last checked.
+
+To set it up, once:
+
+1. Run `./weekly ui`. The first run creates a private key in `.fpl-receiver-key`,
+   which git ignores.
+2. Open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and
+   choose the `extension` folder.
+3. Run `pbcopy < .fpl-receiver-key`, click the extension's icon, paste the key and
+   click **Save and check**.
+
+The icon shows the result, and hovering over it gives the detail: `OK`, `WAIT`
+(another job is running, so reload the FPL page when it ends), `OFF` (the
+dashboard is not running), `KEY` (no key saved yet) or `!` (a problem).
+
+It sends once per page load, so reload the page after making a transfer. It only
+reads: it does not read cookies or passwords, and changes nothing on FPL. It
+depends on how FPL's site works today, so keep the snippet as the backup.
+
 `./weekly lineup` is the one to read first each week. It re-scores your **current
 picks** against the model's best legal selection from the same fifteen players
 and prints the swaps, the armband and the autosub order. The transfer optimiser
@@ -167,6 +191,7 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 
 - `week.py` — the weekly driver behind `./weekly`. Header (deadline, snapshot
   age, free transfers, chips) then squad, transfers, chips, bench, wildcard.
+- `ui/receiver.py` — takes the team from the Chrome extension, on this Mac only.
 - `refresh_state.py` — `--snippet`, `--install`, `--status` for account state.
 - `squad.py` — squad mechanics shared by every tool: the eight legal
   formations, best XI + captain + vice + bench, and a squad optimiser

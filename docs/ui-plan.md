@@ -45,6 +45,7 @@
 - Require a random private key, stored in a git-ignored file and pasted once into the extension's options. Reject wrong keys, unexpected origins or hosts, and oversized requests.
 - Validate with the existing `normalise` and `validate`. Install through the Phase 2 runner only if the team changed, ignoring the capture time; otherwise update "last checked".
 - Limit permissions to the FPL site and the local receiver. Never read passwords or cookies, and never change anything on FPL.
+- **Result of the test:** FPL refuses an ordinary content script (HTTP 403) but answers a script running inside its own page (`"world": "MAIN"`), so `page.js` runs there.
 - **Accept when:** visiting FPL updates the dashboard, an unchanged team triggers no rebuild, and bad requests are refused in tests.
 
 ## Phase 5: Players and "Why this projection?"

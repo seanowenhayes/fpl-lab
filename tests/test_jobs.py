@@ -112,7 +112,7 @@ class TestBuild(unittest.TestCase):
 
     def test_the_commands_that_rebuild_are_marked(self):
         self.assertEqual({n for n, c in jobs.COMMANDS.items() if c.rebuilds},
-                         {"data", "install"})
+                         {"data", "install", "received"})
 
 
 class TestRunner(Runner, unittest.TestCase):
@@ -209,8 +209,10 @@ class TestPages(Runner, U.World):
 
     def test_there_is_a_button_for_every_command(self):
         at = self.tasks()
-        for name in jobs.COMMANDS:
-            self.assertFalse(at.button(key=f"run-{name}").disabled, name)
+        for name, cmd in jobs.COMMANDS.items():
+            if cmd.button:
+                self.assertFalse(at.button(key=f"run-{name}").disabled, name)
+        self.assertEqual({n for n, c in jobs.COMMANDS.items() if not c.button}, {"received"})
         self.assertTrue(any("/api/my-team/" in c.value for c in at.code))
 
     def test_streamlit_cannot_open_a_page_without_the_app(self):
