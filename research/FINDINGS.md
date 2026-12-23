@@ -884,3 +884,18 @@ player a week, so it is noisy, and it moves both ways.
 
 Forecast figures in earlier sections were measured with the fault. So were the
 constants: `ATT_ELASTICITY` and `CS_ELASTICITY` have not been re-tuned since.
+
+The decision replay, points per gameweek net of hits, five squads a season:
+
+| policy | | all | tuning seasons | 2025-26 holdout |
+|---|---|---|---|---|
+| one-week rule | before | 55.72 | 56.44 | 54.29 |
+| | after | 56.32 | 57.22 | 54.51 |
+| planner (shipped) | before | 57.48 | 58.42 | 55.61 |
+| | after | 57.26 | 58.22 | 55.34 |
+
+So the fix did not measurably improve the planner's decisions: -0.22, well inside
+the noise of these replays (no paired interval was run). It stays because the old
+numbers were wrong, not because it scores more. The planner's lead over the
+one-week rule shrinks from +1.76 to +0.94, CI [-0.45, +2.37], P=0.91, so that lead
+is **no longer conclusive**. Other replay figures in earlier sections were not rerun.
