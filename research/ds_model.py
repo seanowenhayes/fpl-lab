@@ -651,7 +651,8 @@ def load_state(con):
             selling={int(p["element"]): int(p["selling_price"]) for p in picks},
             purchase={int(p["element"]): int(p["purchase_price"]) for p in picks},
             free_transfers=max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0),
-            chips=snap.get("chips", {}),
+            # the set in play, resolved by build_db
+            chips=dict(con.execute("SELECT name, status FROM my_chips")),
             updated=snap.get("picks_last_updated"),
             picks=picks,
         )

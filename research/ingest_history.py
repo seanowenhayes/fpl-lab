@@ -397,7 +397,8 @@ def season_tables(season, refresh=False):
     return trows, frows
 
 
-def ingest(seasons, rebuild=False, verbose=True):
+def ingest(seasons, rebuild=False, verbose=True, refresh=False):
+    refresh = refresh or rebuild
     con = connect()
     if rebuild:
         con.execute("DELETE FROM player_gw_hist")
@@ -411,7 +412,7 @@ def ingest(seasons, rebuild=False, verbose=True):
         if verbose:
             print(f"{s}")
         try:
-            trows, frows = season_tables(s, refresh=rebuild)
+            trows, frows = season_tables(s, refresh=refresh)
             con.executemany(
                 "INSERT OR REPLACE INTO teams_hist VALUES (?,?,?,?)", trows)
             con.executemany(
@@ -421,7 +422,7 @@ def ingest(seasons, rebuild=False, verbose=True):
         except Exception as exc:                                 # noqa: BLE001
             print(f"  !! {s} fixtures: {exc}", file=sys.stderr)
         try:
-            rows = season_rows(s, verbose=verbose, refresh=rebuild)
+            rows = season_rows(s, verbose=verbose, refresh=refresh)
         except Exception as exc:                                 # noqa: BLE001
             print(f"  !! {s}: {exc}", file=sys.stderr)
             continue
@@ -514,6 +515,8 @@ def main(argv=None):
                          "matches/odds covers)")
     ap.add_argument("--status", action="store_true", help="print coverage and exit")
     ap.add_argument("--rebuild", action="store_true", help="clear the table and refetch")
+    ap.add_argument("--current", action="store_true",
+                    help="refetch the season in progress only")
     ap.add_argument("--workers", type=int, default=16, help="parallel downloads")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -525,10 +528,15 @@ def main(argv=None):
         raise SystemExit("fpl.db missing -- run ./weekly data first (it creates "
                          "elements/teams, which this joins to)")
     seasons = expand(a.first)
+    if a.current:
+        seasons = seasons[-1:]
     print(f"ingesting {len(seasons)} season(s): {seasons[0]} .. {seasons[-1]}")
-    prefetch(seasons, workers=a.workers, verbose=not a.quiet, refresh=a.rebuild)
-    total = ingest(seasons, rebuild=a.rebuild, verbose=not a.quiet)
+    prefetch(seasons, workers=a.workers, verbose=not a.quiet, refresh=a.rebuild or a.current)
+    total = ingest(seasons, rebuild=a.rebuild, verbose=not a.quiet,
+                   refresh=a.current)
     print(f"\ndone: {total} rows")
+    if a.current:
+        return 0
     return status()
 
 

@@ -20,7 +20,10 @@ case "${1:-}" in
   install)         python3 research/refresh_state.py --install
                    python3 research/build_db.py ;;
   status)          python3 research/refresh_state.py --status ;;
-  data)            python3 research/build_db.py ;;
+  data)            python3 research/build_db.py
+                   # the archive is optional: the live tools do not need it
+                   python3 research/ingest_history.py --current -q ||
+                     echo "past-season archive not refreshed" >&2 ;;
   backtest)        python3 research/backtest.py ;;
   replay)          shift || true
                    python3 research/decision_replay.py "$@" ;;
