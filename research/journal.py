@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS players (
 CREATE TABLE IF NOT EXISTS projections (
     ts TEXT, gw INTEGER, element INTEGER, event INTEGER, proj REAL,
     PRIMARY KEY (ts, element, event));
+CREATE TABLE IF NOT EXISTS trial_projections (
+    ts TEXT, gw INTEGER, model TEXT, element INTEGER, event INTEGER, proj REAL,
+    PRIMARY KEY (ts, model, element, event));
 CREATE TABLE IF NOT EXISTS squads (
     ts TEXT, gw INTEGER, snapshot TEXT, PRIMARY KEY (ts));
 CREATE TABLE IF NOT EXISTS advice (
@@ -66,8 +69,9 @@ def next_gw(events):
 
 
 # -------------------------------------------------------------------- writing
-def record_state(con, boot, projections, snapshot=None, ts=None):
-    """One pre-deadline picture. ``projections`` is {event: {element: points}}."""
+def record_state(con, boot, projections, snapshot=None, ts=None, trials=None):
+    """One pre-deadline picture. ``projections`` is {event: {element: points}}, and
+    ``trials`` {model: the same} for models that give no advice yet."""
     gw = next_gw(boot["events"])
     if gw is None:
         return None
@@ -84,6 +88,10 @@ def record_state(con, boot, projections, snapshot=None, ts=None):
         con.executemany("INSERT INTO projections VALUES (?,?,?,?,?)", [
             (ts, gw, i, event, round(p, 4))
             for event, proj in projections.items() for i, p in proj.items() if p > 0])
+        con.executemany("INSERT INTO trial_projections VALUES (?,?,?,?,?,?)", [
+            (ts, gw, model, i, event, round(p, 4))
+            for model, weeks in (trials or {}).items()
+            for event, proj in weeks.items() for i, p in proj.items() if p > 0])
         if snapshot:
             con.execute("INSERT INTO squads VALUES (?,?,?)",
                         (ts, gw, json.dumps(snapshot)))
@@ -115,6 +123,45 @@ def advice_before(con, kind, gw, deadline):
         "SELECT ts, body FROM advice WHERE kind = ? AND gw = ?", (kind, gw))]
     rows = [r for r in rows if r[0] < instant(deadline)]
     return json.loads(max(rows)[1]) if rows else None
+
+
+def trial_scores(con, db, model="hybrid"):
+    """A trial model against the shipped one, on what both really forecast.
+
+    One dict per finished gameweek, from the last record before its deadline that
+    holds both: {gw, n, shipped, trial}, each model's RMSE, the mean points of its
+    ten highest projections (``top10``) and of its highest (``best``)."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'trial_projections'"
+                       ).fetchone():
+        return []                        # written before trials were recorded
+    out = []
+    for gw, deadline in deadlines(db).items():
+        times = [ts for (ts,) in con.execute(
+            "SELECT DISTINCT ts FROM trial_projections WHERE model = ? AND gw = ? "
+            "AND event = ?", (model, gw, gw)) if instant(ts) < instant(deadline)]
+        if not times:
+            continue
+        ts = max(times, key=instant)
+        sides = {
+            "shipped": dict(con.execute("SELECT element, proj FROM projections "
+                                        "WHERE ts = ? AND event = ?", (ts, gw))),
+            "trial": dict(con.execute(
+                "SELECT element, proj FROM trial_projections "
+                "WHERE ts = ? AND event = ? AND model = ?", (ts, gw, model)))}
+        actual = dict(db.execute(
+            "SELECT element_id, total_points FROM player_gw WHERE gw = ?", (gw,)))
+        ids = sorted(set(sides["shipped"]) | set(sides["trial"]))
+        if not sides["shipped"] or not actual:
+            continue
+        row = {"gw": gw, "n": len(ids)}
+        for side, proj in sides.items():
+            top = [actual.get(i, 0) for i in sorted(proj, key=lambda i: -proj[i])[:10]]
+            row[side] = {
+                "rmse": (sum((proj.get(i, 0.0) - actual.get(i, 0)) ** 2 for i in ids)
+                         / len(ids)) ** 0.5,
+                "top10": sum(top) / len(top), "best": top[0]}
+        out.append(row)
+    return out
 
 
 def score_advised(lineup, actual, pos_of):
@@ -269,10 +316,10 @@ def cmd_review(gw, everything):
 
 def cmd_status():
     con = connect()
-    for t in ("players", "projections", "squads", "advice"):
+    for t in ("players", "projections", "trial_projections", "squads", "advice"):
         n, weeks, last = con.execute(
             f"SELECT COUNT(*), COUNT(DISTINCT gw), MAX(ts) FROM {t}").fetchone()
-        print(f"{t:<12}{n:>8} rows  {weeks:>2} gameweek(s)  last {last or '-'}")
+        print(f"{t:<18}{n:>8} rows  {weeks:>2} gameweek(s)  last {last or '-'}")
     return 0
 
 

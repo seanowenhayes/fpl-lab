@@ -33,7 +33,12 @@ class State:
 
 
 def ahead(case, horizon):
-    """[{id: points}] for the next ``horizon`` gameweeks, stopping at GW38."""
+    """[{id: points}] for the next ``horizon`` gameweeks, stopping at GW38.
+
+    A case can carry another model's ``forecast``: {gameweek: {id: points}}."""
+    if "forecast" in case:
+        return [case["forecast"][g]
+                for g in range(case["gw"], min(case["gw"] + horizon, 39))]
     return [BH.project(case, form_blend=F.FORM_BLEND, gw=g)
             for g in range(case["gw"], min(case["gw"] + horizon, 39))]
 

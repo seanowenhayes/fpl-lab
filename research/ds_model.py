@@ -55,6 +55,7 @@ SHAPE = {1: 2, 2: 5, 3: 5, 4: 3}
 GOAL_POINTS = {1: 10, 2: 6, 3: 5, 4: 4}
 CS_POINTS = {1: 4, 2: 4, 3: 1, 4: 0}
 DC_THRESHOLD = {1: 0, 2: 10, 3: 12, 4: 12}
+DC_FROM = "2025-26"      # the first season that pays for defensive contributions
 # Penalty points on top of the xG rate. FPL/Opta xG already includes penalty
 # xG, so adding a bonus for being on penalties counts them twice; off until a
 # backtest shows a non-penalty xG split is worth building.
@@ -380,6 +381,7 @@ def build_player_table(con, before_gw=None, assume_fit=False):
     pos_mean = position_means(cur, elements)
     team_games = team_games_played(con, before_gw=before_gw)
     prior_games = 38
+    pays_dc = (current_season(con) or DC_FROM) >= DC_FROM
 
     cur_by_id = cur.set_index("element_id")
     prior_by_code = prior.set_index("element_code")
@@ -436,7 +438,7 @@ def build_player_table(con, before_gw=None, assume_fit=False):
         pany = max(0.0, min(1.0, pany * av))
         p60 = max(0.0, min(p60, pany))
 
-        threshold = DC_THRESHOLD.get(pos, 0)
+        threshold = DC_THRESHOLD.get(pos, 0) if pays_dc else 0
         dc_prob = 0.0
         if threshold:
             if c is not None and c["pany"] > 0:

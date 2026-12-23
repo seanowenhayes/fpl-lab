@@ -26,6 +26,7 @@ import chip_calendar as CC  # noqa: E402
 import chips as C  # noqa: E402
 import decision_replay as D  # noqa: E402
 import ds_model as DS  # noqa: E402
+import hybrid as HY  # noqa: E402
 import journal as J  # noqa: E402
 import lineup as L  # noqa: E402
 import planner as PL  # noqa: E402
@@ -410,6 +411,28 @@ def second_model():
     """The `ds` model's metrics, as `./weekly ds --backtest` prints them, and its
     paired error against the shipped model. Slow the first time."""
     return _second_model(_built())
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _hybrid(built):
+    with connect() as con:
+        shipped = _finished(BT.walk_forward(con))
+        other = _finished(HY.walk_forward(con))
+    return BT.metrics(other), BT.compare(other, shipped)
+
+
+def hybrid():
+    """The hybrid's metrics this season, as `research/hybrid.py --backtest` prints
+    them, and its paired error against the shipped model. Slow the first time."""
+    return _hybrid(_built())
+
+
+def hybrid_record():
+    """`journal.trial_scores()`: both models on what they forecast before each deadline."""
+    if not os.path.exists(JOURNAL_DB):
+        return []
+    with connect() as db, connect(JOURNAL_DB) as con:
+        return J.trial_scores(con, db)
 
 
 def player_names():

@@ -470,6 +470,14 @@ def build(verbose=True):
             [(eid, gw, p) for eid, p in proj.items() if p > 0])
         n_proj += 1
 
+    # ---- the hybrid model, on trial: recorded for later, used by no advice
+    trials = {}
+    try:
+        import hybrid as Y
+        trials["hybrid"] = Y.project(con, boot, fixtures, upcoming[:P.FORECAST_WEEKS], xg)
+    except Exception as e:                # a trial must never stop the rebuild
+        print(f"hybrid model not recorded: {type(e).__name__}: {e}", file=sys.stderr)
+
     # ---- your account, if a snapshot exists
     if os.path.exists(SNAPSHOT):
         snap = json.load(open(SNAPSHOT))
@@ -495,7 +503,8 @@ def build(verbose=True):
     import journal as J
     jcon = J.connect()
     J.record_state(jcon, boot, by_event,
-                   json.load(open(SNAPSHOT)) if os.path.exists(SNAPSHOT) else None)
+                   json.load(open(SNAPSHOT)) if os.path.exists(SNAPSHOT) else None,
+                   trials=trials)
     jcon.close()
     counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
               for t in ("teams", "elements", "events", "fixtures", "player_gw",

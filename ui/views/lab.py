@@ -17,8 +17,8 @@ RULES = {"one-week": "One week ahead", "one-week-2.0": "One week, needs 2.0 poin
          "one-week-multi": "One week, several moves", "four-week": "Four-week average, hits",
          "four-week-no-hits": "Four-week average", "planner": "Planner (the verdict)",
          "planner-hits": "Planner, hits allowed"}
-SHIPPED, SECOND = "Shipped model", "Second model"
-PAIR = (0, 3)                               # their colours
+SHIPPED, SECOND, HYBRID = "Shipped model", "Second model", "Hybrid model"
+PAIR = (0, 3)                               # the first two's colours
 
 
 def number(label, form="%.2f", **kw):
@@ -311,14 +311,10 @@ def policies(got):
     held_out(holdout)
 
 
-# ---------------------------------------------------------- the second model
-def second():
-    st.warning("Not the verdict. This is the ds model, a second opinion that is only tested "
-               "here. No advice in the dashboard uses it.", icon=":material/science:")
-    with st.spinner("Refitting the second model for every gameweek. This takes about "
-                    "15 seconds…"):
-        shipped = data.backtest()
-        other, versus = data.second_model()
+# ------------------------------------------- the models that give no advice
+def against_shipped(got, name, slots, key):
+    """One other model's season beside the shipped model's."""
+    shipped, (other, versus) = data.backtest(), got
     better = versus["diff"] < 0
     clear = versus["lo"] > 0 or versus["hi"] < 0
     st.markdown(f"Its average error is **{abs(versus['diff']):.2f} points "
@@ -327,7 +323,7 @@ def second():
                 f"{'clear' if clear else 'could be chance'}), over the same "
                 f"{versus['n']:,} player-gameweeks.")
     score_table({SHIPPED: shipped["models"]["projection"],
-                 SECOND: other["models"]["projection"]})
+                 name: other["models"]["projection"]})
     st.caption("Average error favours a model that projects low, because most players score "
                "little. RMSE does not, so it is the fairer of the two.")
     left, right = st.columns(2, gap="large")
@@ -336,21 +332,67 @@ def second():
         by_gw = {w["gw"]: w["models"]["projection"]["mae"] for w in other["weeks"]}
         charts.show(charts.lines(weeks_of(shipped), {
             SHIPPED: [w["models"]["projection"]["mae"] for w in shipped["weeks"]],
-            SECOND: [by_gw.get(w["gw"]) for w in shipped["weeks"]]},
-            "Gameweek", "Average error (points)", slots=PAIR), key="second-errors")
+            name: [by_gw.get(w["gw"]) for w in shipped["weeks"]]},
+            "Gameweek", "Average error (points)", slots=slots), key=f"{key}-errors")
     with right:
         st.subheader("Calibration")
-        charts.show(charts.calibration({SHIPPED: bins(shipped), SECOND: bins(other)},
-                                       "Projected points", "Points scored", slots=PAIR),
-                    key="second-calibration")
+        charts.show(charts.calibration({SHIPPED: bins(shipped), name: bins(other)},
+                                       "Projected points", "Points scored", slots=slots),
+                    key=f"{key}-calibration")
     a, b = shipped["captaincy"]["points"], other["captaincy"]["points"]
     st.caption(f"Captains averaged {a:.2f} points for the shipped model and {b:.2f} for the "
-               f"second, from only {len(shipped['weeks'])} picks each. That is too few to "
-               "prefer either.")
+               f"{name.lower()}, from only {len(shipped['weeks'])} picks each. That is too "
+               "few to prefer either.")
+
+
+def second():
+    st.warning("Not the verdict. This is the ds model, a second opinion that is only tested "
+               "here. No advice in the dashboard uses it.", icon=":material/science:")
+    with st.spinner("Refitting the second model for every gameweek. This takes about "
+                    "15 seconds…"):
+        got = data.second_model()
+    against_shipped(got, SECOND, PAIR, "second")
+
+
+def hybrid():
+    st.warning("On trial, not the verdict. The hybrid averages the shipped model and the "
+               "second model, and follows recent minutes. No advice in the dashboard uses "
+               "it.", icon=":material/science:")
+    st.subheader("Recorded before each deadline")
+    recorded(data.hybrid_record())
+    st.divider()
+    st.subheader("This season, replayed")
+    with st.spinner("Refitting the hybrid for every gameweek. This takes about "
+                    "15 seconds…"):
+        got = data.hybrid()
+    against_shipped(got, HYBRID, (0, 2), "hybrid")
+
+
+def recorded(rows):
+    if not rows:
+        st.info("Nothing to compare yet. Each data rebuild now records both models, and a "
+                "gameweek appears here once it has finished.",
+                icon=":material/hourglass_empty:")
+        return
+    st.dataframe([{"GW": r["gw"],
+                   **{f"{label}, {who}": r[side][k]
+                      for k, label in (("rmse", "RMSE"), ("top10", "Top 10"),
+                                       ("best", "Top pick"))
+                      for who, side in (("shipped", "shipped"), ("hybrid", "trial"))}}
+                  for r in rows], hide_index=True, column_config={
+                      f"{label}, {who}": number(f"{label}, {who}")
+                      for label in ("RMSE", "Top 10") for who in ("shipped", "hybrid")})
+    lead = sum(r["trial"]["top10"] - r["shipped"]["top10"] for r in rows) / len(rows)
+    st.caption(f"What both models really forecast, with the injury news of the day. The "
+               f"hybrid's ten highest projections scored {lead:+.2f} points a player "
+               f"against the shipped model's, over {len(rows)} "
+               f"gameweek{'s' if len(rows) != 1 else ''}. This is the fair test: replays "
+               "assume every player was fit.")
 
 
 SECTIONS = {"Forecasts this season": accuracy, "Decision replays": decisions,
-            "Second model (not the verdict)": second}
+            "Second model (not the verdict)": second,
+            "Hybrid model (on trial)": hybrid}
 
 
 @st.fragment(parallel=True)

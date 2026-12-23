@@ -95,7 +95,8 @@ class TestBuild(unittest.TestCase):
 
     def test_the_scripts_accept_every_option(self):
         scripts = {"plan": "planner.py", "moves": "transfers.py", "ds": "ds_model.py",
-                   "review": "journal.py", "replay": "decision_replay.py"}
+                   "review": "journal.py", "replay": "decision_replay.py",
+                   "hybrid": "hybrid.py"}
         self.assertEqual({n for n, c in jobs.COMMANDS.items() if c.options}, set(scripts))
         for name, script in scripts.items():
             text = subprocess.run(
