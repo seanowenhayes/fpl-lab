@@ -54,7 +54,7 @@ A full run is ~5 seconds and needs no network beyond the FPL API.
 `fpl.db` is a SQLite mirror of everything, so you can query it yourself:
 
 ```
-./weekly data                              # rebuild (~2 seconds)
+./weekly data                              # rebuild, refetch this season (~10 seconds)
 ./sql "SELECT * FROM v_squad"              # one query
 ./sql                                       # interactive shell
 ```
@@ -103,6 +103,7 @@ python3 research/ingest_history.py --status          # coverage + integrity
 python3 research/ingest_history.py                   # 2021/22 → now
 python3 research/ingest_history.py --from 2016-17    # no xG before 2022/23
 python3 research/ingest_history.py --rebuild         # refetch + reload
+python3 research/ingest_history.py --current         # this season only
 ```
 
 It reads the vaastav/Fantasy-Premier-League archive, caches the ~230 CSVs under
@@ -179,8 +180,9 @@ Model in one line: an expanding Maher-style attack/defence rating gives each
 team a goal expectancy and a clean-sheet probability per fixture; player rates
 are shrunk toward positional means, scaled by expected minutes, adjusted by the
 fixture multiplier, then blended with the player's own last-five-gameweek form.
-Availability follows FPL's `chance_of_playing_next_round` rather than a flat
-status flag.
+Availability follows FPL's `chance_of_playing_next_round` for the next gameweek.
+Later gameweeks read the return date in FPL's news ("Suspended until 30 Dec"),
+assume a doubt is resolved, and keep a player out when there is no date.
 
 The ratings are fitted on **team xG, not goals** — `team_xg_by_fixture` sums the
 individual player xG already in `player_gw`, with a per-fixture fallback to goals

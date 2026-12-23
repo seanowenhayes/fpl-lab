@@ -36,6 +36,9 @@ SNAPSHOT = os.path.join(CACHE, "my-team.json")
 API = "https://fantasy.premierleague.com/api"
 UA = "Mozilla/5.0 (compatible; fpl-local/1.0)"
 
+sys.path.insert(0, HERE)
+import chips as C  # noqa: E402
+
 ODDS_SEASONS = ["2122", "2223", "2324", "2425", "2526", "2627"]
 ODDS_BASE = "https://www.football-data.co.uk/mmz4281"
 
@@ -95,13 +98,27 @@ def get(path, cache_name=None, ttl=3600):
 
 
 def fetch_odds(code):
+    """Cached odds CSV. Past seasons never change; the current one is refetched
+    once a day, keeping the old file if the download fails."""
     os.makedirs(CACHE, exist_ok=True)
     fp = os.path.join(CACHE, f"{code}_E0.csv")
-    if not os.path.exists(fp) or os.path.getsize(fp) < 1000:
+    have = os.path.exists(fp) and os.path.getsize(fp) >= 1000
+    stale = have and code == ODDS_SEASONS[-1] \
+        and time.time() - os.path.getmtime(fp) > 86400
+    if not have or stale:
         req = urllib.request.Request(f"{ODDS_BASE}/{code}/E0.csv",
                                      headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=60) as r, open(fp, "wb") as fh:
-            fh.write(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                body = r.read()
+        except OSError as exc:
+            if not have:
+                raise
+            print(f"  odds {code}: refresh failed ({exc}); using the cached file",
+                  file=sys.stderr)
+            return fp
+        with open(fp, "wb") as fh:
+            fh.write(body)
     return fp
 
 
@@ -207,7 +224,7 @@ CREATE TABLE my_squad (
     purchase_price INTEGER, is_captain INTEGER, is_vice_captain INTEGER
 );
 CREATE TABLE my_state (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE my_chips (name TEXT PRIMARY KEY, status TEXT);
+CREATE TABLE my_chips (name TEXT PRIMARY KEY, status TEXT);  -- the set in play next gameweek
 
 CREATE VIEW v_squad AS
 SELECT s.position, e.id AS element_id, e.web_name, t.short_name AS team,
@@ -459,7 +476,8 @@ def build(verbose=True):
         cur.execute("INSERT INTO my_state VALUES ('picks_last_updated',?)",
                     (snap.get("picks_last_updated") or "",))
         cur.executemany("INSERT INTO my_chips VALUES (?,?)",
-                        list(snap.get("chips", {}).items()))
+                        list(C.in_gameweek(snap.get("chips"), boot["chips"],
+                                           upcoming[0] if upcoming else 38).items()))
         account = "yes"
     else:
         account = "no snapshot (./weekly refresh && ./weekly install)"

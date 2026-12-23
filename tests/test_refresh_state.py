@@ -8,7 +8,8 @@ from refresh_state import normalise  # noqa: E402
 
 class ChipStatusTest(unittest.TestCase):
     def chips(self, raw_chips):
-        return normalise({"picks": [], "chips": raw_chips, "transfers": {}})["chips"]
+        rows = normalise({"picks": [], "chips": raw_chips, "transfers": {}})["chips"]
+        return {r["name"]: r["status"] for r in rows}
 
     def test_available_played_and_blocked(self):
         got = self.chips([
