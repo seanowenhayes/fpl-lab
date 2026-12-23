@@ -29,6 +29,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import chips as C  # noqa: E402
+import planner as PL  # noqa: E402
 import squad as S  # noqa: E402
 import projection as F  # noqa: E402
 from projection import get, load_squad, project_horizon  # noqa: E402
@@ -70,15 +71,13 @@ def prepare(boot, fixtures, state, gw=None, horizon=4):
             "chip": C.in_gameweek(meta.get("chips"), boot["chips"], gw).get("wildcard")}
 
 
-def search(case, iterations=15000, seed=7):
+def search(case):
     """The best fifteen for a :func:`prepare` case, or None if none is affordable.
 
     ``gain`` is per gameweek, XI and captain against XI and captain. The bench
     counts a little when choosing the squad, but not in either score.
     """
-    best, _score = S.optimise_squad(
-        case["pool"], budget=case["budget"], max_per_team=3,
-        bench_weight=BENCH_WEIGHT, iterations=iterations, seed=seed)
+    best = PL.best_squad(case["pool"], case["budget"], bench_weight=BENCH_WEIGHT)
     if not best:
         return None
     mine, xi = S.best_xi(case["mine"]), S.best_xi(best)
@@ -112,8 +111,6 @@ def main():
     ap.add_argument("--entry", type=int, default=None)
     ap.add_argument("--free-hit", action="store_true",
                     help="also report the Free Hit gain (best XI vs your XI)")
-    ap.add_argument("--iterations", type=int, default=15000)
-    ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
 
     boot = get("/bootstrap-static/")
@@ -128,7 +125,7 @@ def main():
     squad_ids, bank, _purchases, meta = state
     case = prepare(boot, fixtures, state, a.gw, a.horizon)
     gw, proj, budget, sell = case["gw"], case["proj"], case["budget"], case["sell"]
-    found = search(case, a.iterations, a.seed)
+    found = search(case)
     if found is None:
         print("could not build a legal squad inside the budget", file=sys.stderr)
         return 1
