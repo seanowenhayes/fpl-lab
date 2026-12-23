@@ -37,7 +37,7 @@ To see past seasons and run decision replays, also run
 | Players | everyone's price against projection. Pick one to see how it was reached, step by step, with past seasons and history |
 | Fixtures | eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, club ratings, and each club's xG |
 | Transfers and chips | the verdict with its five-week plan, then alternatives: other moves, chip timing, a wildcard squad, single upgrades |
-| Model lab | tests of the projection on this season, decision replays, and the `ds` model, which is not the verdict |
+| Model lab | tests of the projection on this season, decision replays, and two models that give no advice: `ds`, and the hybrid on trial |
 | Review | past advice against what you did, for XI, captain and transfers, with a running total |
 | Tasks | runs the `./weekly` commands in the background, one at a time, with live output and a history |
 | Status | the season, your squad and the databases |
@@ -239,6 +239,13 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
   `./weekly ds` prints its recommendation; `./weekly ds --backtest` grades it
   walk-forward on the season in progress with the same metrics as
   `backtest.py`, so it has to earn a recommendation rather than assume one.
+- `hybrid.py` (`./weekly hybrid`) — the shipped projection and `ds_model.py`
+  averaged, following recent minutes. On trial: no advice uses it, but
+  `./weekly data` records its projections in `journal.db` beside the shipped
+  ones, and the Model lab compares them once a gameweek finishes. `--backtest`
+  grades it on this season.
+- `hybrid_hist.py` — the hybrid against the shipped model on the three xG
+  seasons. `--policy planner` replays the real transfer verdict (~7 minutes).
 - `odds_vs_fdr.py` — does the betting market beat a form-based ratings model at
   predicting clean sheets and team goals? (5 real seasons, paired bootstrap)
 - `xg_vs_market.py` — the follow-up: the same test with the baseline fitted on

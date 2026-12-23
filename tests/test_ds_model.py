@@ -118,6 +118,17 @@ class TestAvailability(unittest.TestCase):
         self.assertAlmostEqual(replay.loc[1, "exp_min"],
                                replay.loc[2, "exp_min"], places=9)
 
+    def test_defensive_contributions_pay_only_from_the_season_with_the_rule(self):
+        def chance(year):
+            self.con.executescript(f"""
+                DROP TABLE IF EXISTS events;
+                CREATE TABLE events (deadline_time TEXT);
+                INSERT INTO events VALUES ('{year}-08-15T17:30:00Z');""")
+            return D.build_player_table(self.con, before_gw=4).set_index("id").loc[
+                2, "dc_prob"]
+        self.assertEqual(chance(2024), 0.0)
+        self.assertGreater(chance(2025), 0.0)
+
 
 class FakeTeamModel:
     league_avg = 1.4
