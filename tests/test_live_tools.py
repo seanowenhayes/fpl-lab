@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import tempfile
 import time
@@ -13,6 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
 
 import build_db as B  # noqa: E402
 import chips as C  # noqa: E402
+import journal as J  # noqa: E402
 import projection as P  # noqa: E402
 import transfers as T  # noqa: E402
 
@@ -125,6 +127,53 @@ class TestOddsRefresh(unittest.TestCase):
 
     def test_a_failed_refresh_keeps_the_old_file(self):
         self.assertEqual(self.fetch(B.ODDS_SEASONS[-1], 3, fail=True), "old")
+
+
+class Row(dict):
+    """An API record: any field a test does not care about is 0."""
+
+    def __missing__(self, key):
+        return 0
+
+
+class TestRebuildUsesXg(unittest.TestCase):
+    def test_stored_projections_match_the_live_ones(self):
+        """The rebuild projects before it commits, so it must read its own xG.
+        Without that it fitted goals instead, and fpl.db disagreed with every tool."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db, journal = (os.path.join(tmp.name, n) for n in ("fpl.db", "journal.db"))
+        teams = [Row(id=i, code=i, short_name=f"C{i}", name=f"C{i}", form="")
+                 for i in (1, 2)]
+        elements = [Row(id=i, code=i, team=t, element_type=pos, minutes=360, status="a",
+                        total_points=20, form="3.0", web_name=str(i), news="",
+                        chance_of_playing_next_round=None)
+                    for i, (t, pos) in enumerate([(1, 2), (1, 4), (2, 2), (2, 4)], 1)]
+        events = [Row(id=g, name="", finished=g < 5, is_next=g == 5, is_current=g == 4,
+                      deadline_time=f"2026-09-{g:02d}T11:00:00Z") for g in range(1, 6)]
+        fixtures = [Row(id=g, event=g, team_h=1, team_a=2, finished=g < 5,
+                        team_h_score=0, team_a_score=3, kickoff_time="")
+                    for g in range(1, 6)]
+        live = {"elements": [{"id": i, "stats": {"minutes": 90, "expected_goals": xg},
+                              "explain": []} for i, xg in
+                             ((1, "0.5"), (2, "2.0"), (3, "0.1"), (4, "0.2"))]}
+        boot = {"teams": teams, "elements": elements, "events": events, "chips": []}
+
+        def get(path, *a, **kw):
+            return boot if "bootstrap" in path else live if "live" in path else fixtures
+        with mock.patch.object(B, "DB", db), mock.patch.object(P, "DB", db), \
+                mock.patch.object(J, "JOURNAL", journal), \
+                mock.patch.object(B, "get", get), \
+                mock.patch.object(B, "fetch_odds", side_effect=OSError), \
+                mock.patch.object(B, "SNAPSHOT", os.path.join(tmp.name, "none")):
+            B.build(verbose=False)
+            want = P.project(boot, fixtures, 5)[0]
+            goals = P.project(boot, fixtures, 5, xg={})[0]
+        con = sqlite3.connect(db)
+        self.addCleanup(con.close)
+        got = dict(con.execute("SELECT element_id, proj FROM player_proj"))
+        self.assertEqual(got, want)
+        self.assertNotEqual(got, goals)
 
 
 if __name__ == "__main__":

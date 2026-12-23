@@ -22,6 +22,21 @@ def gap(advice):
         st.warning("Your XI is not a legal formation.", icon=":material/warning:")
 
 
+def totals(weeks):
+    """Predicted team score per gameweek. ``weeks`` is {gameweek: advice}."""
+    st.subheader(f"Predicted team score, GW{min(weeks)} to GW{max(weeks)}")
+    rows = []
+    for who, score in (("Your picks", lambda a: a["your_score"]),
+                       ("Model's XI", lambda a: a["best"].score)):
+        points = {f"GW{g}": score(a) for g, a in weeks.items()}
+        rows.append({"Team": who, **points, "Total": sum(points.values())})
+    st.dataframe(rows, hide_index=True, column_config={
+        c: st.column_config.NumberColumn(c, format="%.1f") for c in rows[0] if c != "Team"})
+    st.caption("Eleven starters with the captain doubled, from the fifteen you own now, "
+               "with no transfers or chips. Your picks keeps today's XI and captain every "
+               "week. The model's XI picks again each week.")
+
+
 def pitches(advice, boot, fixtures):
     best = advice["best"]
     moved = advice["swaps_in"] + advice["swaps_out"]
@@ -42,7 +57,7 @@ def pitches(advice, boot, fixtures):
                     key="model-xi")
 
 
-def changes(advice, el):
+def changes(advice, el, later):
     best, proj = advice["best"], advice["proj"]
 
     def show(i):
@@ -60,9 +75,13 @@ def changes(advice, el):
                 moves.append({"Change": title, "Now": show(now), "Model": show(then)})
         if moves:
             st.dataframe(moves, hide_index=True)
-            st.caption("Projected points in brackets. Make the changes in the FPL app, "
-                       "then refresh your team.")
-            st.page_link("views/tasks.py", label="Refresh your team")
+            if later:
+                st.caption("Projected points in brackets. This is a look ahead, so wait "
+                           "until that gameweek is next before changing your team.")
+            else:
+                st.caption("Projected points in brackets. Make the changes in the FPL "
+                           "app, then refresh your team.")
+                st.page_link("views/tasks.py", label="Refresh your team")
         else:
             st.success("Your XI and captains already match the model.",
                        icon=":material/check_circle:")
@@ -101,20 +120,27 @@ def outlook(advice, boot, fixtures):
                                    y="Your players, in pick order"), key="outlook")
     with table:
         st.dataframe([{"Player": who, "Position": W.POS[el[i]["element_type"]],
-                       **dict(zip(cols, proj[i]))} for i, who in zip(ids, names)],
+                       **dict(zip(cols, proj[i])), "Total": sum(proj[i])} for i, who in zip(ids, names)],
                      hide_index=True, column_config={
-                         c: st.column_config.NumberColumn(c, format="%.2f") for c in cols})
+                         c: st.column_config.NumberColumn(c, format="%.2f")
+                         for c in cols + ["Total"]})
 
 
 def page():
-    status, advice = data.snapshot(), data.lineup()
-    boot, fixtures = data.bootstrap(), data.fixtures()
+    status, boot, fixtures = data.snapshot(), data.bootstrap(), data.fixtures()
+    first = data.next_gameweek()["id"]
+    weeks = {g["id"]: data.lineup(g["id"]) for g in boot["events"]
+             if first <= g["id"] < first + 5}
+    gw = st.segmented_control("Gameweek", list(weeks), default=first, required=True,
+                              key="team-gw", format_func=lambda g: f"GW{g}")
+    advice = weeks[gw]
     st.caption(f"Scored for GW{advice['gw']}. Your picks were last changed "
                f"{(status['picks_updated'] or 'at an unknown time')[:16].replace('T', ' ')}.")
     parts.stale_warning(status)
     gap(advice)
+    totals(weeks)
     pitches(advice, boot, fixtures)
-    changes(advice, {e["id"]: e for e in boot["elements"]})
+    changes(advice, {e["id"]: e for e in boot["elements"]}, gw != first)
     outlook(advice, boot, fixtures)
 
 

@@ -443,12 +443,16 @@ def build(verbose=True):
                 mrows += 1
 
     # ---- fixture + player projections (the same model the optimiser uses)
-    from projection import project as _project
+    import projection as P
+    # read through this connection: the rows are not committed yet, so any other
+    # one would find no xG and the projections would quietly use goals instead
+    xg = P.team_xg_by_fixture(con) if P.USE_XG else {}
     upcoming = [e["id"] for e in boot["events"] if not e["finished"]]
     n_proj = 0
     by_event = {}
     for gw in upcoming[:8]:
-        proj, fx, _short, _mcs, _ml, css, lams = _project(boot, fixtures, gw)
+        proj, fx, _short, _mcs, _ml, css, lams = P.project(
+            boot, fixtures, gw, xg=xg)
         by_event[gw] = proj
         teams_gw = {}
         for f in fixtures:
