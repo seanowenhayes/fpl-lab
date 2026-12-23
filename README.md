@@ -24,7 +24,8 @@ One loop, every gameweek. Refresh state first, then analyse.
 That's it. `./weekly team|lineup|transfers|chips|bench|wildcard` runs one
 section only, `./weekly backtest` grades the projection engine against finished
 gameweeks, `./weekly replay` scores the decisions the tool would have made,
-`./weekly ds` runs the alternative decision-support model (`./weekly ds
+`./weekly plan` and `./weekly moves` show the transfer planner and its
+alternatives, `./weekly review` looks back, `./weekly ds` runs the alternative decision-support model (`./weekly ds
 --backtest` grades it on the current season), and `./weekly status` shows
 snapshot age, bank, free transfers and chips.
 
@@ -47,7 +48,7 @@ API, so the analysis still runs without a fresh snapshot — it just falls back
 to the public picks endpoint, which lags a gameweek once you've transferred,
 and says `STALE` in the header when it does.
 
-A full run is ~5 seconds and needs no network beyond the FPL API.
+A full run is ~8 seconds and needs no network beyond the FPL API.
 
 ### Looking back
 
@@ -81,10 +82,10 @@ gameweek history, de-vigged odds.
 
 | table | rows | what |
 |---|---|---|
-| `teams` / `elements` / `events` / `fixtures` | 20 / 667 / 38 / 380 | current-season snapshots |
-| `player_gw` | 6,562 | one row per player per gameweek, current season |
-| `player_gw_hist` | 142,912 | the same, six seasons back (2021/22 →), keyed on `elements.code` |
-| `matches` | 1,960 | results + closing odds, 2021/22 → 2026/27 |
+| `teams` / `elements` / `events` / `fixtures` | 20 / 686 / 38 / 380 | current-season snapshots |
+| `player_gw` | ~10,600 | one row per player per gameweek, current season |
+| `player_gw_hist` | ~145,600 | the same, six seasons back (2021/22 →), keyed on `elements.code` |
+| `matches` | ~2,060 | results + closing odds, 2021/22 → 2026/27 |
 | `my_squad` / `my_state` / `my_chips` | 15 / 6 / 4 | your account |
 
 Views: `v_squad` (your 15 priced and ranked), `v_form` (per-player aggregates
@@ -106,7 +107,7 @@ SELECT (SELECT web_name FROM v_captain_board
 ```
 
 Per-gameweek data comes from `/event/{gw}/live/`, which returns every player in
-a single call — 7 requests instead of 700 `element-summary` calls, which is why
+a single call — one request per gameweek instead of 700 `element-summary` calls, which is why
 the rebuild is fast. `./weekly install` rebuilds the database too, so
 `my_squad` stays in sync with your transfers.
 
@@ -158,7 +159,7 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
 - `week.py` — the weekly driver behind `./weekly`. Header (deadline, snapshot
   age, free transfers, chips) then squad, transfers, chips, bench, wildcard.
 - `refresh_state.py` — `--snippet`, `--install`, `--status` for account state.
-- `squad.py` — squad mechanics shared by every tool: the seven legal
+- `squad.py` — squad mechanics shared by every tool: the eight legal
   formations, best XI + captain + vice + bench, and a squad optimiser
   (simulated annealing) for wildcards and transfers.
 - `wildcard.py` — the best 15 you could own from scratch inside your budget,
@@ -183,11 +184,10 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
   against the shipped model on identical player-gameweeks, plus a decision
   replay of the two head to head.
 - `planner.py` (`./weekly plan`) — solves the next N gameweeks at once as a
-  MILP: when to bank a free transfer, when a -4 pays, and the order of moves.
-  Decay and bench weight are untested guesses; act on this week's row only.
-- `transfers.py` — enumerates every legal 1- and 2-transfer variant,
-  projects the next N gameweeks, picks best XI and captain, and prints a
-  HOLD / do-it verdict. `--top`, `--horizon`, `--gw`.
+  MILP. This is the transfer verdict in `./weekly`; act on this week's row only.
+- `policies.py` — the transfer rules `decision_replay.py --policy` compares.
+- `transfers.py` (`./weekly moves`) — prices every legal 1- and 2-transfer
+  variant over the next N gameweeks. Alternatives, not the verdict. `--top`, `--horizon`, `--gw`.
 - `journal.py` (`./weekly review`) — the append-only record behind the review.
 - `chips.py` — which chip set is in play in a given gameweek.
 - `barry_upgrade.py` — scans every affordable bench upgrade and computes
@@ -246,12 +246,12 @@ exist before 2023/24, so this is the longest clean window:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection | **2.50** | **1.52** | **0.557** | **0.324** |
+| projection | **2.50** | **1.50** | **0.568** | **0.324** |
 | last-3 average | 2.76 | 1.65 | 0.544 | 0.263 |
 | points per game | 2.61 | 1.65 | 0.480 | 0.293 |
 
-Paired bootstrap: the projection beats the last-3 average by 0.123 MAE, 95% CI
-[0.115, 0.131], model better in 100% of resamples.
+Paired bootstrap: the projection beats the last-3 average by 0.143 MAE, 95% CI
+[0.134, 0.152], model better in 100% of resamples.
 
 The shipped model fits its ratings on **xG**, so the three xG seasons are the
 configuration that actually runs — `--xg-weight 1` replays it, and it is the one
@@ -259,8 +259,8 @@ to compare against the row above:
 
 | model | RMSE | MAE | Spearman | Spearman (played) |
 |---|---|---|---|---|
-| projection (xG, 2023/24–2025/26) | **2.47** | **1.51** | 0.556 | **0.330** |
-| last-3 average | 2.71 | 1.62 | **0.560** | 0.273 |
+| projection (xG, 2023/24–2025/26) | **2.47** | **1.50** | **0.563** | **0.330** |
+| last-3 average | 2.71 | 1.62 | 0.560 | 0.273 |
 | points per game | 2.56 | 1.62 | 0.491 | 0.303 |
 
 ```bash
@@ -306,9 +306,9 @@ what a squad total adds up; under it `MIN_PRIOR = 24` is an interior optimum and
 no played-only workaround is needed. (Poisson deviance would also target the
 mean, but FPL points can be negative.) The sweep now ranks by RMSE.
 
-`--form-blend 0` still gives the fixtures-only view, and every transfer
-recommendation prints what the move is worth with form switched off — if the
-gain vanishes, the move is a form bet, not a transfer.
+`--form-blend 0` still gives the fixtures-only view, and `./weekly moves`
+prints what the best move is worth with form switched off — if the gain
+vanishes, the move is a form bet, not a transfer.
 
 ### Does any of that improve the decisions?
 
@@ -318,32 +318,37 @@ gameweeks with the real constraints — 100.0m budget, 2/5/5/3, three per club,
 prices from `player_gw_hist.value`, half-profit selling, free transfers banking
 to 5 — and scores what the tool would have told you, using FPL's autosub rules.
 
-| | model | last-3 | delta | 95% CI | P |
-|---|---|---|---|---|---|
-| selection only, no transfers | 45.67 | 44.94 | +0.72 | [-0.71, +2.12] | 0.834 |
-| with transfers (threshold +1.5) | **57.12** | 52.71 | **+4.41** | [+1.70, +7.20] | 1.000 |
+| points per gameweek, net of hits | all | 2025-26 holdout |
+|---|---|---|
+| last-3 averages, one-week rule | 53.40 | 50.64 |
+| the model, one-week rule | 55.72 | 54.29 |
+| **the model, planner (shipped)** | **57.48** | **55.61** |
+| the planner with hits allowed | - | 53.94 |
 
-Three seasons with transfers: +5.34, +1.86, +6.03. The edge comes from weekly
-transfers and captaincy; holding one squad all season shows no clear gain.
-Against a hindsight ceiling of 154.9/GW the tool leaves 63% on the table, which
-is what you would expect: the ceiling knows every haul and ignores budget.
+The planner beats the one-week rule by +1.76, 95% CI [+0.27, +3.30], so it gives
+the transfer verdict. On the holdout alone the gain is +1.32 and not conclusive.
+Hits lost points in every season tested, so they are off by default.
 
-The replay is also how thresholds get judged. Anything from 0 to +2.0 scores
-the same within noise and +3.0 is clearly too strict, so the default stays 1.5.
-(These figures were corrected on 2026-12-23: earlier ones counted only one
-match of a double gameweek. See `research/FINDINGS.md`.)
+```bash
+./weekly replay                                        # model vs last-3, one squad a season
+./weekly replay --policy one-week --policy planner     # compare rules (~3 minutes)
+```
 
-Both rows assume every player is available, because injury and team news cannot
-be reconstructed. Absolute points are an upper bound; the deltas are the
-useful part. Note that the replay sets the model's own XI every week — it never
-bench a player it rates — so `./weekly lineup` is what makes the +4.41
-achievable in your actual team rather than only in the replay.
+`--policy` averages five staggered squads per season, because a single squad's
+luck swamps a one-point difference. These figures were corrected on 2026-12-23;
+older ones came from a replay that allowed illegal transfers.
+
+Every row assumes every player is available, because injury and team news cannot
+be reconstructed. Absolute points are an upper bound; the differences are the
+useful part. The replay fields the model's own XI every week, so `./weekly
+lineup` is what makes the gain achievable in your actual team.
 
 See `research/FINDINGS.md`.
 
 ## Tests
 
 ```bash
+pip install -r requirements.txt
 ./test                          # stdlib unittest, no network
 ./test -v
 ./test TestNoLeakage
@@ -363,7 +368,7 @@ importantly — the backtest never reading the gameweek it predicts.
     python3 .agents/skills/fpl-ownership-movers/scripts/movers.py --top 10
     python3 .agents/skills/fpl-captain-stats/scripts/analyze_captain_stats.py
 
-All scripts use only the Python standard library and cache API responses for
+The skill scripts use only the Python standard library and cache API responses for
 5 minutes in `$TMPDIR/fpl_skill_cache`.
 
 ## Default entry id

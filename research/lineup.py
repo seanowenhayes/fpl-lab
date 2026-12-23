@@ -81,8 +81,10 @@ def flag_of(e, proj):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--horizon", type=int, default=4,
-                    help="gameweeks to average projections over (default 4)")
+    ap.add_argument("--horizon", type=int, default=1,
+                    help="gameweeks to average projections over (default 1: the XI "
+                         "is free to change every week, and an average can start "
+                         "someone who is suspended or blank this week)")
     ap.add_argument("--gw", type=int, default=None)
     a = ap.parse_args()
 

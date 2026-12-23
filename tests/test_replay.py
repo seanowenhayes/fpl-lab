@@ -161,6 +161,19 @@ class TestTransferStep(unittest.TestCase):
         self.assertGreaterEqual(move["gain"], 1.5)
         self.assertGreaterEqual(move["bank"], 0)
 
+    def test_a_move_stays_within_the_position(self):
+        """The best move used to be able to sell a keeper for a midfielder."""
+        self.proj[self.upgrade] = 9.0
+        for i in self.squad:                    # selling a keeper costs least
+            self.proj[i] = 0.5 if self.pos[i] == GK else 6.0
+        move = D.transfer_step(self.squad, 100.0, {i: 40.0 for i in self.squad},
+                               self.proj, self.pos, self.club, self.price, 0.5)
+        self.assertEqual(self.pos[move["out"]], self.pos[move["in"]])
+
+    def test_an_illegal_squad_stops_the_replay(self):
+        with self.assertRaises(RuntimeError):
+            D.check_squad(self.squad[1:] + [self.upgrade], 0, self.pos, self.club, set())
+
     def test_a_marginal_upgrade_is_rejected(self):
         self.proj[self.upgrade] = 2.5           # +0.5, below the threshold
         move = D.transfer_step(self.squad, 100.0, {i: 40.0 for i in self.squad},
@@ -235,6 +248,33 @@ class TestDoubleGameweeks(unittest.TestCase):
                 (8, 25, 2, 90, 1, "DEF")]
         self.assertEqual(D.BH.actuals_by_gw(rows),
                          {25: {7: (15, 170), 8: (2, 90)}})
+
+
+class TestBlankGameweeks(unittest.TestCase):
+    def case(self):
+        fx = [{"event": 9, "team_h": 1, "team_a": 2, "finished": False},
+              {"event": 10, "team_h": 1, "team_a": 3, "finished": False}]
+        els = [{"id": i, "team": i, "element_type": MID, "total_points": 40,
+                "minutes": 720, "form": 5.0, "status": "a",
+                "chance_of_playing_next_round": None} for i in (1, 2, 3)]
+        from odds_vs_fdr import Ratings
+        return {"key": "blank-test", "season": "S", "gw": 9, "rat": Ratings(),
+                "short": {1: "A", 2: "B", 3: "C"}, "elements": els, "fixtures": fx,
+                "team_games": {1: 8, 2: 8, 3: 8}, "form": {1: 5.0, 2: 5.0, 3: 5.0}}
+
+    def test_no_fixture_means_no_points_even_in_form(self):
+        got = D.BH.project(self.case())
+        self.assertEqual(got[3], 0.0)
+        self.assertGreater(got[1], 0.0)
+
+    def test_the_backtest_blend_is_the_shipped_blend(self):
+        case = self.case()
+        for gw in (9, 10):
+            live, *_ = D.F.project_with(case["rat"], case["short"], case["elements"],
+                                        case["fixtures"], gw, team_games=case["team_games"])
+            got = D.BH.project(case, gw=gw)
+            for i in live:
+                self.assertAlmostEqual(got[i], live[i])
 
 
 class TestClubAndPositionAtTheTime(unittest.TestCase):

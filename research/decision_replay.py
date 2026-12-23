@@ -13,6 +13,7 @@ So this replays what the tool would actually have told you, and scores it:
     python3 research/decision_replay.py
     python3 research/decision_replay.py --from 5 --to 30 --min-gain 1.0
     python3 research/decision_replay.py --no-transfers
+    python3 research/decision_replay.py --policy one-week --policy planner
 
 Each gameweek, in order, with no lookahead beyond its own deadline:
 
@@ -54,6 +55,7 @@ import os
 import random
 import sqlite3
 import sys
+from concurrent.futures import ProcessPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -61,6 +63,7 @@ DB = os.path.join(ROOT, "fpl.db")
 sys.path.insert(0, HERE)
 
 import backtest_hist as BH  # noqa: E402
+import policies as PO  # noqa: E402
 import projection as F  # noqa: E402
 import squad as S  # noqa: E402
 from backtest import mean  # noqa: E402
@@ -69,10 +72,10 @@ BUDGET = 1000            # 0.1m units: a 100.0m starting budget
 MAX_PER_TEAM = 3
 FT_LIMIT = 5
 DEFAULT_MIN_GAIN = 1.5   # projected XI points a transfer must add to be taken.
-                         # Measured on 105 gameweeks, model pts/GW by threshold:
-                         #   0.0 57.32 | 0.5 57.43 | 1.0 56.85 | 1.5 57.12
-                         #   2.0 58.18 | 2.5 56.03 | 3.0 52.30
-                         # 0 to 2 is flat within noise; 3.0 is too strict.
+                         # Five staggered squads a season, pts/GW by threshold:
+                         #   0.0 55.82 | 0.5 55.73 | 1.0 55.81 | 1.5 55.72
+                         #   2.0 54.98 | 2.5 54.81 | 3.0 53.54
+                         # Flat to 1.5. The live verdict is planner.py.
 CANDIDATES_PER_POS = 40  # search width: top-N by projection at each position
 
 
@@ -228,18 +231,17 @@ def transfer_step(squad, bank, paid, proj, pos_of, club_of, price_of, min_gain):
         sell = F.sell_price(price_of.get(out) or 0, paid.get(out))
         available = bank + sell
         clubs[club_of.get(out)] -= 1
-        for pool in cands.values():
-            for new in pool:
-                if new in squad:
-                    continue
-                cost = price_of.get(new)
-                if cost is None or cost > available:
-                    continue
-                if clubs.get(club_of.get(new), 0) >= MAX_PER_TEAM:
-                    continue
-                sc = xi_score([i for i in squad if i != out] + [new], proj, pos_of)
-                if best is None or sc > best[0]:
-                    best = (sc, out, new, available - cost)
+        for new in cands[pos_of[out]]:          # like for like: 2/5/5/3 is fixed
+            if new in squad:
+                continue
+            cost = price_of.get(new)
+            if cost is None or cost > available:
+                continue
+            if clubs.get(club_of.get(new), 0) >= MAX_PER_TEAM:
+                continue
+            sc = xi_score([i for i in squad if i != out] + [new], proj, pos_of)
+            if best is None or sc > best[0]:
+                best = (sc, out, new, available - cost)
         clubs[club_of.get(out)] += 1
 
     if best is None or best[0] - base < min_gain:
@@ -249,6 +251,18 @@ def transfer_step(squad, bank, paid, proj, pos_of, club_of, price_of, min_gain):
 
 
 # ----------------------------------------------------------------------- replay
+def check_squad(squad, bank, pos_of, club_of, bought):
+    """Fail loudly on an illegal policy. A club may exceed three only because a
+    player already owned moved there, which FPL allows."""
+    shape = {}
+    for i in squad:
+        shape[pos_of[i]] = shape.get(pos_of[i], 0) + 1
+    clubs = [club_of[i] for i in squad]
+    if shape != S.SQUAD_SHAPE or bank < -1e-6 or any(
+            clubs.count(club_of[i]) > MAX_PER_TEAM for i in bought):
+        raise RuntimeError(f"illegal squad: {shape}, bank {bank}")
+
+
 def follow_roster(pos_of, club_of, roster):
     """Bring the maps up to one deadline: the club moves with the player, the
     position is fixed for the season, as FPL fixes it."""
@@ -257,8 +271,22 @@ def follow_roster(pos_of, club_of, roster):
         pos_of.setdefault(i, pos)
 
 
-def replay(cases, prices, seasons, proj_fn, min_gain):
-    """One season-by-season replay; returns per-gameweek records."""
+def last3_projection(case):
+    """The naive rival: last-three mean, 0 for a team without a fixture."""
+    teams = BH.playing(case)
+    club = {e["id"]: e["team"] for e in case["elements"]}
+    return {i: v if club.get(i) in teams else 0.0 for i, v in case["last3"].items()}
+
+
+def replay(cases, prices, seasons, proj_fn, min_gain, policy=None, select_fn=None):
+    """One season-by-season replay; returns per-gameweek records.
+
+    ``min_gain`` is the one-week rule's threshold (None: never transfer).
+    ``policy`` (see policies.py) replaces that rule. ``select_fn`` picks the XI
+    from another projection than the one transfers use.
+    """
+    if policy is None and min_gain is not None:
+        policy = PO.one_week(min_gain)
     records = []
     for season in seasons:
         season_cases = [c for c in cases if c["season"] == season]
@@ -267,6 +295,7 @@ def replay(cases, prices, seasons, proj_fn, min_gain):
         pos_of, club_of = {}, {}      # per season: both change between seasons
         price_hist = prices.get(season, {})
         squad, bank, paid, ft = [], BUDGET, {}, 1
+        hits = 0
         for case in season_cases:
             gw = case["gw"]
             proj = proj_fn(case)
@@ -292,30 +321,33 @@ def replay(cases, prices, seasons, proj_fn, min_gain):
                 bank = BUDGET - sum(paid.values())
                 moves = 0
             else:
-                moves = 0
-                if min_gain is not None and ft > 0:
-                    move = transfer_step(squad, bank, paid, proj, pos_of,
-                                         club_of, price_of, min_gain)
-                    if move is not None:
-                        squad = sorted([i for i in squad if i != move["out"]]
-                                       + [move["in"]])
-                        del paid[move["out"]]
-                        paid[move["in"]] = price_of[move["in"]]
-                        bank = move["bank"]
-                        ft -= 1
-                        moves = 1
-                ft = min(ft + 1, FT_LIMIT)
+                swaps, hits = [], 0
+                if policy is not None:
+                    swaps, hits = policy(PO.State(squad, bank, paid, ft, pos_of,
+                                                  club_of, price_of, proj), case)
+                for out, new in swaps:
+                    bank += F.sell_price(price_of.get(out) or 0, paid.pop(out, None))
+                    bank -= price_of[new]
+                    paid[new] = price_of[new]
+                gone = {out for out, _ in swaps}
+                squad = sorted([i for i in squad if i not in gone]
+                               + [new for _, new in swaps])
+                check_squad(squad, bank, pos_of, club_of, {new for _, new in swaps})
+                moves = len(swaps)
+                ft = min(ft - (moves - hits) + 1, FT_LIMIT)
 
-            xi = S.best_xi(squad_players(squad, proj, pos_of, club_of, price_of))
+            chosen = select_fn(case) if select_fn else proj
+            xi = S.best_xi(squad_players(squad, chosen, pos_of, club_of, price_of))
             if xi is None:
                 continue
             actual = case["actual"]
             pts, subs = score_xi(xi.xi, xi.bench, xi.captain["id"],
                                  xi.vice["id"] if xi.vice else None, actual)
-            records.append({"season": season, "gw": gw, "pts": pts, "subs": subs,
-                            "moves": moves,
+            records.append({"season": season, "gw": gw, "pts": pts - 4 * hits,
+                            "subs": subs, "moves": moves, "hits": hits,
                             "cap_pts": actual.get(xi.captain["id"], (0, 0))[0],
-                            "cap_id": xi.captain["id"]})
+                            "cap_id": xi.captain["id"],
+                            "xi": [p["id"] for p in xi.xi]})
     return records
 
 
@@ -333,6 +365,69 @@ def oracle_and_field(cases):
                     "oracle": oc[0] if oc else 0.0,
                     "field": mean(played) * 12 if played else 0.0})
     return out
+
+
+# ------------------------------------------------------------------- policies
+STARTS = (4, 8, 12, 16, 20)      # opening gameweeks, one squad chain each
+_WORK = {}
+
+
+def _policy_chain(job):
+    """One (policy, season, start) chain, in a worker process."""
+    name, season, start, xi_weeks = job
+    if season not in _WORK:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        _WORK[season] = (BH.build_cases(con, [season], verbose=False, xg_weight=1.0),
+                         load_prices(con, [season]))
+        con.close()
+    cases, prices = _WORK[season]
+
+    def model(c):
+        return BH.project(c, form_blend=F.FORM_BLEND)
+
+    def xi_mean(c):
+        weekly = PO.ahead(c, xi_weeks)
+        return {i: sum(w[i] for w in weekly) / len(weekly) for i in weekly[0]}
+    rule = name.removeprefix("last3/")
+    recs = replay([c for c in cases if c["gw"] >= start], prices, [season],
+                  last3_projection if rule != name else model, None,
+                  policy=PO.parse(rule), select_fn=xi_mean if xi_weeks > 1 else None)
+    return name, [(season, start, r["gw"], r["pts"], r["moves"], r["hits"]) for r in recs]
+
+
+def compare_policies(names, seasons, starts=STARTS, jobs=None, xi_weeks=1):
+    """{policy: {(season, gw): [mean points, moves, hits]}} averaged over
+    ``starts``. One chain per season is dominated by its opening squad; several
+    staggered chains are what make a 1-point difference readable."""
+    work = [(n, s, st, xi_weeks) for s in seasons for st in starts for n in names]
+    got = {n: {} for n in names}
+    with ProcessPoolExecutor(jobs or max(1, (os.cpu_count() or 2) - 2)) as pool:
+        for name, recs in pool.map(_policy_chain, work):
+            for season, _start, gw, *vals in recs:
+                got[name].setdefault((season, gw), []).append(vals)
+    return {n: {k: [mean(col) for col in zip(*v)] for k, v in weeks.items()}
+            for n, weeks in got.items()}
+
+
+def report_policies(got, base, holdout):
+    print(f"{'policy':<44}{'all':>7}{'tune':>7}{'hold':>7}{'moves':>7}{'hits':>6}"
+          f"   vs {base} (95% CI)")
+    for name, weeks in got.items():
+        def avg(keep, col=0):
+            v = [r[col] for k, r in weeks.items() if keep(k[0])]
+            return mean(v) if v else float("nan")
+        line = (f"{name:<44}{avg(lambda s: True):>7.2f}"
+                f"{avg(lambda s: s != holdout):>7.2f}{avg(lambda s: s == holdout):>7.2f}"
+                f"{avg(lambda s: True, 1):>7.2f}{avg(lambda s: True, 2):>6.2f}")
+        if name != base:
+            for label, keep in (("all", lambda s: True),
+                                ("tune", lambda s: s != holdout),
+                                ("hold", lambda s: s == holdout)):
+                d = [weeks[k][0] - got[base][k][0] for k in weeks if keep(k[0])]
+                if d:
+                    m, lo, hi, p = paired_ci(d)
+                    line += f"   {label} {m:+.2f} [{lo:+.2f},{hi:+.2f}] P={p:.3f}"
+        print(line)
 
 
 # -------------------------------------------------------------------- reporting
@@ -477,6 +572,14 @@ def main():
     ap.add_argument("--gk-captain", choices=("yes", "no"), default=None,
                     help="allow the armband on a goalkeeper (default: "
                          "squad.CAPTAIN_GK)")
+    ap.add_argument("--policy", action="append", default=None, metavar="NAME",
+                    help="compare transfer policies (repeatable), or 'all': "
+                         + ", ".join(PO.NAMED) + ". The first is the baseline; "
+                         "a last3/ prefix drives it with last-three averages")
+    ap.add_argument("--season", action="append", default=None,
+                    help="with --policy: restrict to a season (repeatable)")
+    ap.add_argument("--xi-weeks", type=int, default=1,
+                    help="with --policy: pick the XI on the mean of this many weeks")
     ap.add_argument("-q", "--quiet", action="store_true")
     a = ap.parse_args()
     if a.prev_prior:
@@ -496,6 +599,16 @@ def main():
     if not seasons:
         print("no seasons to replay", file=sys.stderr)
         return 1
+
+    if a.policy:
+        con.close()
+        holdout = BH.resolve_holdout(a.holdout, seasons)
+        names = list(PO.NAMED) if "all" in a.policy else a.policy
+        got = compare_policies(names, a.season or seasons, xi_weeks=a.xi_weeks)
+        print(f"points per gameweek net of hits, mean of {len(STARTS)} staggered "
+              f"squads per season; holdout {holdout}\n")
+        report_policies(got, names[0], holdout)
+        return 0
 
     if not a.quiet:
         print(f"building leak-free cases: {', '.join(seasons)}", flush=True)
@@ -521,7 +634,7 @@ def main():
     model = replay(cases, prices, seasons,
                    lambda c: BH.project(c, shrink_k=a.shrink_k,
                                         form_blend=F.FORM_BLEND), min_gain)
-    last3 = replay(cases, prices, seasons, lambda c: dict(c["last3"]), min_gain)
+    last3 = replay(cases, prices, seasons, last3_projection, min_gain)
     oracle = oracle_and_field(cases)
     order = [s for s in seasons if any(r["season"] == s for r in model)]
     return report(order, model, last3, oracle, verbose=not a.quiet,

@@ -3,8 +3,8 @@
 
 Projects every squad variant reachable by no transfer, one transfer, or two
 (the 2-for-1), picks the best legal XI and captain for each, ranks by projected
-points net of hits, and prints a HOLD / do-it verdict. Formerly
-fernandes_2for1.py; the projection model itself is research/projection.py.
+points net of hits. This is a list of alternatives to look through; the verdict
+is research/planner.py, which beat this rule in the decision replay.
 
 Usage:
     python3 research/transfers.py [--entry 1454612] [--gw 8] [--top 12]
@@ -21,7 +21,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import chips as C  # noqa: E402
-import journal as J  # noqa: E402
 import projection as P  # noqa: E402
 from projection import (GK, DEF, MID, FWD, POS_NAME, SQUAD_SHAPE,  # noqa: E402
                         build_ratings, get, load_squad, project_horizon,
@@ -222,26 +221,10 @@ def main():
         print("  form is the least reliable input here; --form-blend 0 shows the "
               "fixtures-only view.")
 
-    take = bool(ntr) and net_gain >= 0.25 and not (gain0 < 0.25 <= gain) \
-        and (hits == 0 or break_even(hits, gain) < a.horizon / 2)
-    J.record_advice("transfers", gw, {
-        "in": list(ins) if take else [], "out": list(outs) if take else [],
-        "hits": hits if take else 0})
-
-    if ntr == 0 or net_gain < 0.25:
-        print(f"\nVERDICT: HOLD. best net gain is only {net_gain:+.2f}/GW -- not worth a transfer.")
-    elif gain0 < 0.25 and gain >= 0.25:
-        print(f"\nVERDICT: HOLD for now. The gain is {gain0:+.2f}/GW without the form term, "
-              f"so the case rests on a hot streak rather than fixtures or role.")
-    elif hits == 0:
-        print(f"\nVERDICT: {ntr} transfer(s) on your {ft_available} free -> do it "
-              f"({gain:+.2f}/GW over {a.horizon} GWs = {gain * a.horizon:+.1f} pts).")
-    else:
-        be = break_even(hits, gain)
-        verdict = "do it" if be < a.horizon / 2 else "not worth the hit -- wait for free transfers"
-        print(f"\nVERDICT: {ntr} transfers but only {ft_available} free -> -{4 * hits}. "
-              f"Net {net_gain:+.2f}/GW after the hit = {net_gain * a.horizon:+.1f} pts over "
-              f"{a.horizon} GWs; the hit repays in {be:.1f} GWs -> {verdict}.")
+    if hits:
+        print(f"\ncosts -{4 * hits}: repaid after {break_even(hits, gain):.1f} GWs, "
+              f"net {net_gain * a.horizon:+.1f} pts over {a.horizon} GWs.")
+    print("\nThese are alternatives, not the verdict: ./weekly transfers gives that.")
 
     # ---- diagnostics: does the fixture multiplier carry signal this season?
     print("\nDiagnostic: defenders' actual points vs their team's P(CS), GW1-6")

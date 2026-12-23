@@ -37,6 +37,8 @@ import os
 import sqlite3
 import sys
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DB = os.path.join(ROOT, "fpl.db")
@@ -93,15 +95,14 @@ def mae(pred, actual):
 
 def bootstrap_diff(err_a, err_b, iters=2000, seed=7):
     """95% CI for mean(err_a) - mean(err_b). Negative => a is better."""
-    import random
-    rng = random.Random(seed)
-    d = [a - b for a, b in zip(err_a, err_b)]
+    d = np.asarray(err_a, dtype=float) - np.asarray(err_b, dtype=float)
     n = len(d)
     if n < 30:
-        return mean(d), float("nan"), float("nan"), float("nan")
-    boots = sorted(mean([d[rng.randrange(n)] for _ in range(n)]) for _ in range(iters))
-    return mean(d), boots[int(0.025 * iters)], boots[int(0.975 * iters)], \
-        sum(1 for b in boots if b < 0) / iters
+        return mean(list(d)), float("nan"), float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    boots = np.sort([d[rng.integers(0, n, n)].mean() for _ in range(iters)])
+    return float(d.mean()), float(boots[int(0.025 * iters)]), \
+        float(boots[int(0.975 * iters)]), float((boots < 0).mean())
 
 
 # ------------------------------------------------------------------------ data

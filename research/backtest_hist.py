@@ -270,7 +270,7 @@ def build_cases(con, seasons, min_history=3, verbose=True, xg_weight=0.0,
 _RAW_CACHE = {}
 
 
-def raw_projections(case, shrink_k, min_prior):
+def raw_projections(case, shrink_k, min_prior, gw=None):
     """project_with at (k, min_prior) with form blending disabled.
 
     Cached: the sweep visits the same constant pair once and reuses it for every
@@ -280,30 +280,45 @@ def raw_projections(case, shrink_k, min_prior):
     """
     params = F.current_params(shrink_k=shrink_k, min_prior=min_prior,
                               form_blend=0.0)
-    key = (case["key"],) + F.astuple(params)
+    gw = case["gw"] if gw is None else gw
+    key = (case["key"], gw) + F.astuple(params)
     hit = _RAW_CACHE.get(key)
     if hit is not None:
         return hit
     proj, *_ = F.project_with(case["rat"], case["short"], case["elements"],
-                              case["fixtures"], case["gw"],
+                              case["fixtures"], gw,
                               team_games=case["team_games"],
                               prior_totals=case.get("prior"), params=params)
     _RAW_CACHE[key] = proj
     return proj
 
 
-def project(case, shrink_k=None, min_prior=None, form_blend=None):
-    """{element: projected points} with form blended exactly as project_with does."""
+def playing(case, gw=None):
+    """Teams with a fixture in ``gw`` (default: the case's own gameweek)."""
+    return set(F.gw_fixtures(case["fixtures"], case["gw"] if gw is None else gw))
+
+
+def project(case, shrink_k=None, min_prior=None, form_blend=None, gw=None):
+    """{element: projected points} with form blended exactly as project_with does.
+
+    ``gw`` projects a later gameweek from the same information, for planning.
+    It uses the final fixture list, so a double or blank is visible a little
+    earlier than it was announced.
+    """
     k = F.SHRINK_K if shrink_k is None else shrink_k
     p = F.MIN_PRIOR if min_prior is None else min_prior
     b = F.FORM_BLEND if form_blend is None else form_blend
-    raw = raw_projections(case, k, p)
+    raw = raw_projections(case, k, p, gw)
     if not b:
         return raw
     out = {}
+    teams = playing(case, gw)
     for e in case["elements"]:
         eid = e["id"]
         v = raw.get(eid, 0.0)
+        if e["team"] not in teams:
+            out[eid] = 0.0             # a blank: form cannot score either
+            continue
         if case["team_games"].get(e["team"], 1) >= F.FORM_MIN_GAMES:
             v = (1.0 - b) * v + b * case["form"][eid]
         out[eid] = max(0.0, v)
