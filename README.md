@@ -32,7 +32,9 @@ snapshot age, bank, free transfers and chips.
 `./weekly ui` opens a local dashboard in your browser, on this Mac only. The
 Overview shows the deadline, your account, the model's XI and captain, and the
 transfer verdict. My team compares your picks with that XI and projects your
-players over five gameweeks. The Tasks page runs
+players over five gameweeks. Players plots everyone's price against projection.
+Pick one to see how the projection was reached, step by step, with this season,
+past seasons, and price and projection history. The Tasks page runs
 these commands in the background, one at a time, with live output and a history.
 A job keeps running if you close the page or stop the dashboard. Status shows
 the season, your squad and the databases.

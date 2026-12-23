@@ -143,6 +143,69 @@ def lineup():
     return got
 
 
+def explain(gw):
+    """(projections, traces) for one gameweek: `projection.project` with its steps."""
+    trace = {}
+    return P.project(bootstrap(), fixtures(), gw, trace=trace)[0], trace
+
+
+def my_ids():
+    """Your fifteen, or an empty set when there is no snapshot."""
+    try:
+        return {p["element"] for p in snapshot()["snapshot"]["picks"]}
+    except Unavailable:
+        return set()
+
+
+def played(element):
+    """One row per gameweek so far this season. FPL adds a double gameweek's
+    two games into one row."""
+    return query("SELECT gw, team_id, minutes, total_points, goals_scored, assists, "
+                 "expected_goals, expected_assists, bonus, clean_sheets "
+                 "FROM player_gw WHERE element_id = ? ORDER BY gw", (element,))
+
+
+def past_seasons(element):
+    """Totals per finished season, matched on `elements.code`: FPL gives players
+    new ids every year. xG and starts are null for seasons that lack them."""
+    year = int(min(e["deadline_time"] for e in bootstrap()["events"])[:4])
+    return query(
+        "SELECT h.season, GROUP_CONCAT(DISTINCT h.team) AS clubs, "
+        "SUM(h.minutes > 0) AS games, SUM(h.starts) AS starts, "
+        "SUM(h.minutes) AS minutes, SUM(h.total_points) AS points, "
+        "SUM(h.total_points) * 90.0 / NULLIF(SUM(h.minutes), 0) AS per_90, "
+        "SUM(h.goals_scored) AS goals, SUM(h.expected_goals) AS xg, "
+        "SUM(h.assists) AS assists, SUM(h.expected_assists) AS xa "
+        "FROM player_gw_hist h JOIN elements e ON e.code = h.element_code "
+        "WHERE e.id = ? AND h.season < ? GROUP BY h.season ORDER BY h.season",
+        (element, f"{year}-{(year + 1) % 100:02d}"))
+
+
+def stored_projection(element, gw):
+    """The projection in fpl.db from its last rebuild, or None if it has none."""
+    got = query("SELECT p.proj FROM (SELECT DISTINCT event FROM player_proj) g "
+                "LEFT JOIN player_proj p ON p.event = g.event AND p.element_id = ? "
+                "WHERE g.event = ?", (element, gw))["proj"]
+    # the table leaves out projections of zero
+    return None if got.empty else float(got.fillna(0.0)[0])
+
+
+def recorded(element, gw):
+    """Price, and the projection for ``gw``, each time `journal.db` recorded them.
+
+    The journal leaves out projections of zero, so a gap in a record that did
+    cover ``gw`` is a zero. ``proj`` is null where a record did not cover it."""
+    got = query(
+        "SELECT p.ts, p.price / 10.0 AS price, "
+        "CASE WHEN g.ts IS NULL THEN NULL ELSE COALESCE(j.proj, 0.0) END AS proj "
+        "FROM players p "
+        "LEFT JOIN (SELECT DISTINCT ts FROM projections WHERE event = ?) g ON g.ts = p.ts "
+        "LEFT JOIN projections j ON j.ts = p.ts AND j.element = p.element AND j.event = ? "
+        "WHERE p.element = ? ORDER BY p.ts", (gw, gw, element), path=JOURNAL_DB)
+    got["ts"] = pd.to_datetime(got["ts"], utc=True)
+    return got
+
+
 def plan_case():
     """What the planner solves, with each player's projection by gameweek. Fast."""
     snapshot()                  # without one, the planner reads the public picks

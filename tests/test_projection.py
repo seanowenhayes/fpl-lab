@@ -120,6 +120,58 @@ class TestProjection(unittest.TestCase):
             out, (1 - F.FORM_BLEND) * base + F.FORM_BLEND * form, places=9)
 
 
+class TestTrace(unittest.TestCase):
+    """The steps explain the projection without changing it."""
+
+    def setUp(self):
+        self.short = {1: "ARS", 2: "CHE", 3: "EVE", 4: "LIV"}
+        self.elements = [
+            element(10, 1, F.DEF, form="4.0"), element(11, 1, F.GK, form=None),
+            dict(element(20, 2, F.MID, form="6.5"), status="d",
+                 chance_of_playing_next_round=75),
+            element(21, 2, F.FWD, minutes=200, points=-8, form="0.0"),
+            element(30, 3, F.FWD, minutes=0, points=0), element(40, 4, F.MID)]
+
+    def run_both(self, fixtures, games=5):
+        args = (FakeRatings(2.1, 0.7), self.short, self.elements, fixtures, 5)
+        kw = {"team_games": dict.fromkeys(self.short, games)}
+        trace = {}
+        plain, traced = (F.project_with(*args, **kw),
+                         F.project_with(*args, trace=trace, **kw))
+        self.assertEqual(plain, traced)
+        self.assertEqual(set(trace), {e["id"] for e in self.elements})
+        for i, got in trace.items():
+            self.assertAlmostEqual(sum(s["delta"] for s in got["steps"]),
+                                   plain[0].get(i, 0.0), places=9)
+            self.assertEqual(got["final"], plain[0].get(i, 0.0))
+        return trace
+
+    def test_steps_add_up_in_single_double_and_blank_gameweeks(self):
+        one = self.run_both([fixture(1, 2), fixture(3, 2)])
+        self.assertEqual([s["step"] for s in one[10]["steps"]],
+                         ["rate", "minutes", "fixture", "form", "availability"])
+        self.assertEqual(one[40]["why_zero"], "blank")
+        self.assertEqual(one[30]["why_zero"], "no minutes")
+        both = [s for s in one[20]["steps"] if s["step"] == "fixture"]
+        self.assertEqual([(s["opponent"], s["home"], s["extra"]) for s in both],
+                         [(1, False, False), (3, False, True)])
+        self.assertGreater(both[1]["delta"], 1.0, "a second game adds a whole game")
+        self.assertEqual(one[20]["steps"][-1]["chance"], 0.75)
+
+    def test_form_is_marked_unused_early_in_the_season(self):
+        form = self.run_both([fixture(1, 2)], games=2)[10]["steps"][3]
+        self.assertEqual((form["form"], form["delta"]), (None, 0.0))
+
+    def test_a_negative_total_is_raised_to_zero_as_a_step(self):
+        self.elements[3]["total_points"] = -60
+        got = self.run_both([fixture(1, 2)])[21]
+        self.assertEqual((got["steps"][-1]["step"], got["final"]), ("floor", 0.0))
+
+    def test_nobody_plays_in_an_empty_gameweek(self):
+        got = self.run_both([])
+        self.assertEqual({t["why_zero"] for t in got.values()}, {"blank"})
+
+
 class TestPrevSeasonPrior(unittest.TestCase):
     """Shrinking toward last season instead of the positional mean."""
 
