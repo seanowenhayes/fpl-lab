@@ -18,11 +18,9 @@ Options:
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
-import time
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,10 +28,11 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import chips as C  # noqa: E402
+import refresh_state as RS  # noqa: E402
 from projection import get  # noqa: E402
 
-SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
 PY = sys.executable
+POS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 
 
 def fmt_delta(sec: float) -> str:
@@ -45,53 +44,83 @@ def fmt_delta(sec: float) -> str:
     return f"{d}d {h}h" if d else f"{h}h {m}m"
 
 
-def header():
-    boot = get("/bootstrap-static/")
-    now = datetime.now(timezone.utc)
+def gameweek_status(boot, now=None):
+    """Where the season is: current and next gameweek, and time to the deadline."""
+    now = now or datetime.now(timezone.utc)
     nxt = next((e for e in boot["events"] if e["is_next"]), None)
     cur = next((e for e in boot["events"] if e["is_current"]), None)
+    deadline = (datetime.fromisoformat(nxt["deadline_time"].replace("Z", "+00:00"))
+                if nxt else None)
+    return {"current": cur, "next": nxt, "deadline": deadline,
+            "seconds_left": (deadline - now).total_seconds() if nxt else None}
+
+
+def held_chips(snap, boot, gw):
+    """{chip: status} for the unplayed chips of the set covering ``gw``."""
+    return {k: v for k, v in C.in_gameweek(snap.get("chips"), boot["chips"], gw).items()
+            if C.held(v)}
+
+
+def header():
+    boot = get("/bootstrap-static/")
+    gws = gameweek_status(boot)
+    cur, nxt = gws["current"], gws["next"]
 
     line = []
     if cur:
         state = "final" if cur["finished"] else "in progress"
         line.append(f"GW{cur['id']} {state}")
     if nxt:
-        dl = datetime.fromisoformat(nxt["deadline_time"].replace("Z", "+00:00"))
-        line.append(f"GW{nxt['id']} deadline {dl:%a %d %b %H:%M} UTC "
-                    f"({fmt_delta((dl - now).total_seconds())})")
+        line.append(f"GW{nxt['id']} deadline {gws['deadline']:%a %d %b %H:%M} UTC "
+                    f"({fmt_delta(gws['seconds_left'])})")
     print("=" * 78)
     print(" | ".join(line))
     print("=" * 78)
     sys.stdout.flush()
 
-    if not os.path.exists(SNAPSHOT):
+    st = RS.load_status()
+    if st is None:
         print("NO SNAPSHOT -- analysis will use the stale public picks endpoint.")
         print("  python3 research/refresh_state.py --snippet")
         print("  python3 research/refresh_state.py --install")
         return None
 
-    snap = json.load(open(SNAPSHOT))
-    age = time.time() - os.path.getmtime(SNAPSHOT)
+    snap, age, ft_left = st["snapshot"], st["age"], st["free_transfers"]
     t = snap["transfers"]
-    chips = C.in_gameweek(snap.get("chips"), boot["chips"], nxt["id"] if nxt else 38)
     live = [k if v == "available" else f"{k} (blocked this GW)"
-            for k, v in chips.items() if C.held(v)]
+            for k, v in held_chips(snap, boot, nxt["id"] if nxt else 38).items()]
     print(f"state  : snapshot {age / 3600:.1f}h old | picks updated "
           f"{(snap.get('picks_last_updated') or '?')[:16]}")
-    ft_left = max(int(t.get("limit") or 0) - int(t.get("made") or 0), 0)
     print(f"money  : bank £{t['bank'] / 10:.1f}m | squad £{t['value'] / 10:.1f}m "
           f"| free transfers {ft_left} (limit {t.get('limit')} - made {t.get('made')})")
     print(f"chips  : {', '.join(live) if live else 'none available'}")
 
-    if age > 86400:
+    if st["stale"]:
         print("\n  !! snapshot is over a day old -- refresh before acting:")
         print("     python3 research/refresh_state.py --snippet  then  --install")
-    if nxt and ft_left == 0 and (datetime.fromisoformat(
-            nxt["deadline_time"].replace("Z", "+00:00")) - now).total_seconds() < 86400:
+    if nxt and ft_left == 0 and gws["seconds_left"] < 86400:
         print("\n  !! no free transfers and the deadline is close")
     print()
     sys.stdout.flush()
     return snap
+
+
+def squad_rows(snap, boot, fixtures, horizon=4):
+    """Your fifteen in pick order, with the mean projection per gameweek."""
+    from projection import project_horizon
+    el = {e["id"]: e for e in boot["elements"]}
+    short = {t["id"]: t["short_name"] for t in boot["teams"]}
+    gw = next(e["id"] for e in boot["events"] if e["is_next"])
+    proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + horizon)))
+    rows = []
+    for p in sorted(snap["picks"], key=lambda p: p["position"]):
+        e = el[p["element"]]
+        rows.append({"position": p["position"], "id": e["id"], "player": e["web_name"],
+                     "team": short[e["team"]], "pos": POS[e["element_type"]],
+                     "price": e["now_cost"] / 10, "points": e["total_points"],
+                     "proj": proj[e["id"]], "captain": bool(p.get("is_captain")),
+                     "vice": bool(p.get("is_vice_captain"))})
+    return rows
 
 
 def render_squad(snap):
@@ -103,27 +132,13 @@ def render_squad(snap):
         return
     boot = get("/bootstrap-static/")
     fixtures = get("/fixtures/")
-    el = {e["id"]: e for e in boot["elements"]}
-    short = {t["id"]: t["short_name"] for t in boot["teams"]}
-    gw = next(e["id"] for e in boot["events"] if e["is_next"])
-    import projection as F
-    from projection import project_horizon
-    F._IDX = {e["id"]: e["element_type"] for e in boot["elements"]}
-    proj, _, _ = project_horizon(boot, fixtures, list(range(gw, gw + 4)))
-    pos = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
     print(f"{'':<3}{'player':<16}{'tm':<5}{'pos':<4}{'£':>5}{'pts':>5}{'proj':>6}  flags")
-    for p in sorted(snap["picks"], key=lambda p: p["position"]):
-        e = el[p["element"]]
-        flags = []
-        if p.get("is_captain"):
-            flags.append("C")
-        if p.get("is_vice_captain"):
-            flags.append("V")
-        if p["position"] == 12:
-            flags.append("bench")
-        print(f"{p['position']:<3}{e['web_name']:<16}{short[e['team']]:<5}"
-              f"{pos[e['element_type']]:<4}{e['now_cost'] / 10:>5.1f}"
-              f"{e['total_points']:>5}{proj[e['id']]:>6.2f}  {' '.join(flags)}")
+    for r in squad_rows(snap, boot, fixtures):
+        flags = [name for name, on in (("C", r["captain"]), ("V", r["vice"]),
+                                       ("bench", r["position"] == 12)) if on]
+        print(f"{r['position']:<3}{r['player']:<16}{r['team']:<5}"
+              f"{r['pos']:<4}{r['price']:>5.1f}"
+              f"{r['points']:>5}{r['proj']:>6.2f}  {' '.join(flags)}")
     sys.stdout.flush()
 
 

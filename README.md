@@ -29,6 +29,9 @@ alternatives, `./weekly review` looks back, `./weekly ds` runs the alternative d
 --backtest` grades it on the current season), and `./weekly status` shows
 snapshot age, bank, free transfers and chips.
 
+`./weekly ui` opens a local dashboard in your browser, on this Mac only. So far
+it has a status page; `docs/ui-plan.md` lists what comes next.
+
 `./weekly lineup` is the one to read first each week. It re-scores your **current
 picks** against the model's best legal selection from the same fifteen players
 and prints the swaps, the armband and the autosub order. The transfer optimiser
