@@ -850,7 +850,7 @@ Tuning seasons only. None cleared zero, so the holdout was not spent on them.
 
 Two calibration facts worth keeping, both the same on the holdout:
 
-* **Doubles are under-projected** by 1.1 to 1.5 points for players projected at
+* **Doubles are under-projected** by 0.8 to 1.5 points for players projected at
   3 or more. Counting form once per fixture closes about half of that at 3-5
   points and slightly overshoots above 5. It is the most likely of these to be
   worth revisiting once 2026-27 has doubles.

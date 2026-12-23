@@ -327,7 +327,7 @@ to 5 — and scores what the tool would have told you, using FPL's autosub rules
 
 The planner beats the one-week rule by +1.76, 95% CI [+0.27, +3.30], so it gives
 the transfer verdict. On the holdout alone the gain is +1.32 and not conclusive.
-Hits lost points in every season tested, so they are off by default.
+Hits lost points on both the tuning seasons and the holdout, so they are off by default.
 
 ```bash
 ./weekly replay                                        # model vs last-3, one squad a season
