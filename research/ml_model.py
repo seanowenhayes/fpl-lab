@@ -2,8 +2,9 @@
 """Learned projections: ridge regression, boosted trees and a small neural network.
 
 The other models are formulas with a few tuned constants. These get a table, one
-row per player and match, and find the formula themselves. An experiment: nothing
-live uses them. `ml_hist.py` grades them.
+row per player and match, and find the formula themselves. `ml_hist.py` grades them.
+No advice uses them. The trees are on trial: `./weekly data` records their live
+projections (`project`) in `journal.db`, and the Model lab scores them.
 
     row      a player's record before the deadline, plus the fixture he faces
     target   the points he scored in that match, 0 if he did not play
@@ -55,6 +56,14 @@ def columns(inputs):
     return PLAYER + FIXTURE + EXTRA[inputs]
 
 
+def last_season(con, season):
+    """{element code: (points per 90, minutes)} in the season before ``season``."""
+    return {code: (90.0 * p / m, m) for code, p, m in con.execute(
+        "SELECT element_code, SUM(total_points), SUM(minutes) FROM player_gw_hist "
+        "WHERE season = (SELECT MAX(season) FROM player_gw_hist WHERE season < ?) "
+        "GROUP BY element_code HAVING SUM(minutes) > 0", (season,))}
+
+
 class Season:
     """One season's match rows, and what was known before each deadline."""
 
@@ -78,17 +87,20 @@ class Season:
         for (gw, _code), n in owned.items():
             managers[gw] = managers.get(gw, 0) + n / 15.0
         for code, gw, fid, pos, value, selected, dc, *stats in got:
-            need = DC_THRESHOLD.get(BH.pos_int(pos), 0)
-            hit = float(self.pays_dc and need > 0 and dc >= need)
-            stats[1] -= 2.0 * hit
-            self.points[code, fid] = stats[1]
-            self.rows.setdefault(code, []).append(
-                [gw, value or 0, selected / max(managers[gw], 1.0), hit] + stats)
+            self.points[code, fid] = self.add(
+                code, gw, BH.pos_int(pos), value or 0,
+                selected / max(managers[gw], 1.0), dc, stats)
         self.rows = {c: np.array(r, dtype=float) for c, r in self.rows.items()}
-        self.previous = {code: (90.0 * p / m, m) for code, p, m in con.execute(
-            "SELECT element_code, SUM(total_points), SUM(minutes) FROM player_gw_hist "
-            "WHERE season = (SELECT MAX(season) FROM player_gw_hist WHERE season < ?) "
-            "GROUP BY element_code HAVING SUM(minutes) > 0", (season,))}
+        self.previous = last_season(con, season)
+
+    def add(self, code, gw, pos, price, owned, dc, stats):
+        """Store one match. Returns its points without defensive contributions."""
+        need = DC_THRESHOLD.get(pos, 0)
+        hit = float(self.pays_dc and need > 0 and dc >= need)
+        points = stats[1] - 2.0 * hit
+        self.rows.setdefault(code, []).append(
+            [gw, price, owned, hit, stats[0], points, *stats[2:]])
+        return points
 
     def before(self, code, gw):
         r = self.rows[code]
@@ -146,6 +158,39 @@ class Season:
             h, g = by_pos[e["element_type"]]
             out[e["id"]] = 2.0 * playing * (hits + 4.0 * h / max(g, 1)) / (games + 4.0)
         return out
+
+
+class LiveSeason(Season):
+    """The season in progress, from ``player_gw`` and the API, by element id.
+
+    The archive runs weeks behind, and recent minutes are what these models live on.
+    Price and ownership are today's: no history of them is needed. ``player_gw`` adds
+    up a double gameweek and lists players whose club did not play, so doubles are
+    split evenly into matches and blanks are left out."""
+
+    def __init__(self, con, boot, fixtures, season):
+        self.season, self.has_xg, self.pays_dc = season, True, season >= DC_FROM
+        self.rows, self.points = {}, {}
+        games = {}
+        for f in fixtures:
+            for t in (f["team_h"], f["team_a"]):
+                games[f["event"], t] = games.get((f["event"], t), 0) + 1
+        today = {e["id"]: e for e in boot["elements"]}
+        cols = ["total_points" if c == "points" else c for c in STATS]
+        for i, gw, club, dc, *stats in con.execute(
+                f"SELECT p.element_id, p.gw, {F.gw_club(con)}, "
+                f"COALESCE(p.defensive_contribution, 0), "
+                f"{', '.join(f'COALESCE(p.{c}, 0)' for c in cols)} "
+                "FROM player_gw p JOIN elements e ON e.id = p.element_id "
+                "ORDER BY p.element_id, p.gw"):
+            n = games.get((gw, club), 0)
+            for _ in range(n if i in today else 0):
+                self.add(i, gw, today[i]["element_type"], today[i]["now_cost"],
+                         float(today[i].get("selected_by_percent") or 0.0) / 100.0,
+                         dc / n, [s / n for s in stats])
+        self.rows = {i: np.array(r, dtype=float) for i, r in self.rows.items()}
+        past = last_season(con, season)
+        self.previous = {i: past[e["code"]] for i, e in today.items() if e["code"] in past}
 
 
 def match_rows(season, case, stack=None, weeks=1):
@@ -227,3 +272,56 @@ def gather(who, points):
         week = out.setdefault(gw, {})
         week[i] = week.get(i, 0.0) + float(p)
     return {gw: {i: max(0.0, p) for i, p in week.items()} for gw, week in out.items()}
+
+
+# ------------------------------------------------------------------ on trial, live
+def training_rows(con):
+    """(X, y) from every match in the archive, this season's included as far as it
+    goes. Each row holds only what was known before that match."""
+    Xs, ys = [], []
+    for (name,) in con.execute(
+            "SELECT DISTINCT season FROM player_gw_hist ORDER BY season").fetchall():
+        season = Season(con, name)
+        cases = BH.build_cases(con, [name], verbose=False,
+                               xg_weight=1.0 if season.has_xg else 0.0)
+        for case in cases:
+            X, y, _who, _dc = match_rows(season, case)
+            Xs.append(X)
+            ys.append(y)
+    if not Xs:
+        raise RuntimeError("no past seasons: run python3 research/ingest_history.py")
+    return np.vstack(Xs), np.concatenate(ys)
+
+
+def live_case(season, boot, fixtures, gw, xg=None):
+    """Today in the shape `backtest_hist.build_cases` gives, with everyone fit."""
+    rat, short = F.build_ratings(boot, fixtures, xg)
+    elements = [{**e, "status": "a", "chance_of_playing_next_round": None, "news": "",
+                 "form": float(e.get("form") or 0.0)}
+                for e in boot["elements"]
+                if e["minutes"] > 0 and e["id"] in season.rows
+                and season.before(e["id"], gw)[:, 4].sum() > 0]
+    games = {}
+    for f in fixtures:
+        if f["finished"]:
+            for t in (f["team_h"], f["team_a"]):
+                games[t] = games.get(t, 0) + 1
+    return {"key": object(), "season": season.season, "gw": gw, "rat": rat,
+            "short": short, "elements": elements, "team_games": games,
+            "fixtures": [{**f, "fixture_id": f["id"]} for f in fixtures],
+            "form": {e["id"]: e["form"] for e in elements}}
+
+
+def project(con, boot, fixtures, gws, xg=None, kind="trees"):
+    """{gw: {element: points}} for coming gameweeks, as `hybrid.project`.
+
+    Trains on the archive each time, on "stats": the version chosen in FINDINGS.md."""
+    year = int(boot["events"][0]["deadline_time"][:4])
+    season = LiveSeason(con, boot, fixtures, f"{year}-{(year + 1) % 100:02d}")
+    case = live_case(season, boot, fixtures, min(gws), xg)
+    X, _y, who, dc = match_rows(season, case, weeks=max(gws) - min(gws) + 1)
+    model = Fitted(kind, "stats", *training_rows(con))
+    points = gather(who, model.predict(X) + dc)
+    return {gw: {e["id"]: points.get(gw, {}).get(e["id"], 0.0)
+                 * F.availability(e, F.gameweek_clock(boot["events"], gw))
+                 for e in boot["elements"]} for gw in gws}

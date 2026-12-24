@@ -427,12 +427,13 @@ def hybrid():
     return _hybrid(_built())
 
 
-def hybrid_record():
-    """`journal.trial_scores()`: both models on what they forecast before each deadline."""
+def trial_record(model):
+    """`journal.trial_scores()`: a model on trial and the shipped one, on what both
+    forecast before each deadline."""
     if not os.path.exists(JOURNAL_DB):
         return []
     with connect() as db, connect(JOURNAL_DB) as con:
-        return J.trial_scores(con, db)
+        return J.trial_scores(con, db, model)
 
 
 def player_names():
