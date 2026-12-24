@@ -52,6 +52,34 @@ class TestInputs(unittest.TestCase):
         self.assertEqual(got["price"], 54, "the price at the deadline itself")
 
 
+class TestLiveSeason(unittest.TestCase):
+    def test_doubles_are_split_and_blanks_left_out(self):
+        con = sqlite3.connect(":memory:")
+        self.addCleanup(con.close)
+        con.execute("CREATE TABLE elements (id, team_id)")
+        con.execute("INSERT INTO elements VALUES (1, 7)")
+        con.execute("CREATE TABLE player_gw (element_id, gw, team_id, "
+                    f"defensive_contribution, total_points, {', '.join(FIELDS)})")
+        con.execute("CREATE TABLE player_gw_hist (season, element_code, total_points, "
+                    "minutes)")
+        con.execute("INSERT INTO player_gw_hist VALUES ('2025-26', 900, 60, 1800)")
+        zeros = [0] * (len(FIELDS) - 1)
+        con.executemany(
+            f"INSERT INTO player_gw VALUES ({','.join('?' * (5 + len(FIELDS)))})",
+            [(1, 1, 7, 0, 2, 90, *zeros),
+             (1, 2, 7, 0, 0, 0, *zeros),           # no match that week
+             (1, 3, 7, 0, 10, 180, *zeros)])       # two
+        boot = {"elements": [{"id": 1, "code": 900, "element_type": 2, "now_cost": 45,
+                              "selected_by_percent": "12.0"}]}
+        got = M.LiveSeason(con, boot, [
+            {"event": 1, "team_h": 7, "team_a": 8}, {"event": 3, "team_h": 7, "team_a": 8},
+            {"event": 3, "team_h": 9, "team_a": 7}], "2026-27")
+        row = dict(zip(M.PLAYER, got.players([DEF], 4)[1]))
+        self.assertEqual(got.before(1, 4)[:, 4].tolist(), [90, 90, 90])
+        self.assertEqual((row["form3"], row["price"], row["owned"]), (4, 45, 0.12))
+        self.assertEqual(row["prev_points_90"], 3)
+
+
 class TestDefensiveContributions(unittest.TestCase):
     def test_taken_out_of_the_target_only_when_they_score(self):
         self.assertEqual(season(PAST).points, {(1, 11): 6, (1, 21): 2})

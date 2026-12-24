@@ -21,6 +21,7 @@ one call -- 7 requests instead of 700 element-summary calls.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sqlite3
@@ -470,13 +471,14 @@ def build(verbose=True):
             [(eid, gw, p) for eid, p in proj.items() if p > 0])
         n_proj += 1
 
-    # ---- the hybrid model, on trial: recorded for later, used by no advice
+    # ---- models on trial: recorded for later, used by no advice
     trials = {}
-    try:
-        import hybrid as Y
-        trials["hybrid"] = Y.project(con, boot, fixtures, upcoming[:P.FORECAST_WEEKS], xg)
-    except Exception as e:                # a trial must never stop the rebuild
-        print(f"hybrid model not recorded: {type(e).__name__}: {e}", file=sys.stderr)
+    for name, module in (("hybrid", "hybrid"), ("trees", "ml_model")):
+        try:
+            trials[name] = importlib.import_module(module).project(
+                con, boot, fixtures, upcoming[:P.FORECAST_WEEKS], xg)
+        except Exception as e:            # a trial must never stop the rebuild
+            print(f"{name} model not recorded: {type(e).__name__}: {e}", file=sys.stderr)
 
     # ---- your account, if a snapshot exists
     if os.path.exists(SNAPSHOT):

@@ -996,5 +996,9 @@ result, so it is one more try on the same seasons.
 Every interval includes zero, so the replays cannot say whether the trees decide
 better or worse. Why the two kinds of test point in opposite directions is not known.
 
-**Verdict: an experiment.** Nothing live uses it. Injury news is missing from every
-replay, so part of the recent-minutes gain may already be in the live model.
+**Verdict: on trial.** No advice uses them. Injury news is missing from every replay, so
+part of the recent-minutes gain may already be in the live model. `./weekly data` now
+records the trees (trained on the next gameweek, the version chosen above) beside the
+hybrid, and the Model lab scores them. They read this season from `player_gw`, not the
+archive, which stops at GW10; on those ten gameweeks the two give identical inputs apart
+from price and ownership, which are today's.
