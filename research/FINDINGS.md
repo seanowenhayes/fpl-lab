@@ -956,3 +956,45 @@ record before each deadline.
 
 Recent minutes also cut the shipped model's RMSE (2.430 to 2.410 on the tuning
 seasons) without improving its replays.
+
+# Learned models: better forecasts, no proven better decisions (2026-12-24)
+
+`research/ml_model.py`, graded by `research/ml_hist.py`. Ridge regression, boosted
+trees and a small neural network, trained on every earlier match and refitted every
+four gameweeks. Tuning seasons only (2023-24 and 2024-25, 70 gameweeks). The rule set
+beforehand was to beat the hybrid on forecast error **and** planner points before
+looking at 2025-26. **None did both, so 2025-26 was not used.**
+
+| | RMSE | rho | top-10 | MSE against the hybrid |
+|---|---|---|---|---|
+| shipped | 2.421 | 0.573 | 5.32 | +0.119 [+0.097, +0.142] |
+| hybrid | 2.397 | 0.587 | 5.32 | |
+| ridge | 2.347 | 0.634 | 5.70 | -0.240 [-0.278, -0.203] |
+| neural network | 2.336 | 0.645 | **5.77** | -0.288 [-0.332, -0.244] |
+| **boosted trees** | **2.330** | **0.651** | 5.67 | -0.318 [-0.364, -0.274] |
+
+* **Most of the gain is recent minutes.** Without those columns ridge falls back to
+  2.395 and the trees to 2.365. Removing ownership and price costs 0.003.
+* **The network does not beat the trees**, and a straight line gets most of the way.
+* Adding the shipped and hybrid projections as inputs changes nothing (2.331).
+  Averaging with the hybrid is worse than the trees alone (2.344).
+* No leak found: scrambling every result from the deadline on changed no input.
+
+Decisions, points per gameweek against the hybrid:
+
+| | hybrid | trees | trees, five weeks ahead |
+|---|---|---|---|
+| a new 100.0m squad every week | 64.27 | 66.74, +2.47 [-0.86, +5.81] | 66.74, +2.47 [-0.80, +6.00] |
+| one-week rule | 57.25 | 56.26, -0.99 [-3.76, +2.07] | 54.43, -2.82 [-5.62, +0.11] |
+| planner | 59.75 | 58.39, -1.35 [-4.54, +1.92] | 58.56, -1.19 [-4.00, +1.56] |
+
+The trees learned only the next gameweek, and their lead is gone four weeks out
+(RMSE 2.495 against 2.481). "Five weeks ahead" also trains on later matches and keeps
+the lead (2.468), but did not fix the planner result. It was added after seeing that
+result, so it is one more try on the same seasons.
+
+Every interval includes zero, so the replays cannot say whether the trees decide
+better or worse. Why the two kinds of test point in opposite directions is not known.
+
+**Verdict: an experiment.** Nothing live uses it. Injury news is missing from every
+replay, so part of the recent-minutes gain may already be in the live model.
