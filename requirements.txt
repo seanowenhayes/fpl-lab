@@ -5,5 +5,5 @@ pandas==2.3.3
 # The dashboard (./weekly ui):
 streamlit==1.61.1
 plotly==6.9.0
-# Only research/xg_vs_market.py needs this one:
+# Only research/xg_vs_market.py and the ml_model.py experiment need this one:
 # scikit-learn==1.8.0
