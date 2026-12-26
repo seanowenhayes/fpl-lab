@@ -7,12 +7,11 @@ points net of hits. This is a list of alternatives to look through; the verdict
 is research/planner.py, which beat this rule in the decision replay.
 
 Usage:
-    python3 research/transfers.py [--entry 1454612] [--gw 8] [--top 12]
+    python3 research/transfers.py [--entry 123456] [--gw 8] [--top 12]
 """
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import sys
@@ -152,11 +151,6 @@ def main():
     if a.form_blend is not None:
         P.FORM_BLEND = max(0.0, min(1.0, a.form_blend))
 
-    entry = a.entry
-    if entry is None:
-        fp = os.path.join(os.path.dirname(HERE), ".fpl.json")
-        entry = json.load(open(fp))["entry_id"] if os.path.exists(fp) else 1454612
-
     boot = get("/bootstrap-static/")
     fixtures = get("/fixtures/")
     gw = a.gw or next(e["id"] for e in boot["events"] if e["is_next"])
@@ -164,7 +158,7 @@ def main():
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
 
-    state = load_squad(entry)
+    state = load_squad(a.entry)
     squad, bank, _purchases, meta = state
     case = prepare(boot, fixtures, state, gw, a.horizon)
     proj = case["proj"]

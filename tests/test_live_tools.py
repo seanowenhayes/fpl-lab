@@ -93,6 +93,33 @@ class TestChipSets(unittest.TestCase):
         self.assertEqual(C.window_end(BOOT, 20), 38)
 
 
+class TestSquadWithoutSnapshot(unittest.TestCase):
+    """A fresh clone has no snapshot, so the squad comes from the public picks."""
+
+    def test_entry_defaults_to_the_config_file(self):
+        asked = []
+
+        def get(path):
+            asked.append(path)
+            if path == "/bootstrap-static/":
+                return {"events": [{"id": 1, "finished": True}, {"id": 2, "finished": False}]}
+            if path.endswith("/transfers/"):
+                return []
+            return {"entry_history": {"bank": 5}, "picks": [{"element": 9}]}
+
+        with tempfile.TemporaryDirectory() as d:
+            config = os.path.join(d, ".fpl.json")
+            with open(config, "w") as fh:
+                fh.write('{"entry_id": 77}')
+            with mock.patch.object(P, "SNAPSHOT", os.path.join(d, "none.json")), \
+                    mock.patch.object(P, "ENTRY_FILE", config), \
+                    mock.patch.object(P, "get", get):
+                squad, bank, _paid, meta = P.load_squad(None)
+        self.assertIn("/entry/77/event/1/picks/", asked)
+        self.assertEqual((squad, bank), ([9], 5))
+        self.assertIsNone(meta["ft"])
+
+
 class TestBreakEven(unittest.TestCase):
     def test_the_hit_is_divided_by_the_gain_before_the_hit(self):
         """-8 for +2.40/GW is repaid in 3.3 gameweeks, not 8 / 0.40 = 20."""

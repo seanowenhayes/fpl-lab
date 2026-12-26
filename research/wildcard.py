@@ -20,12 +20,10 @@ not built around one soft fixture.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import chips as C  # noqa: E402
@@ -117,11 +115,7 @@ def main():
     fixtures = get("/fixtures/")
     el = {e["id"]: e for e in boot["elements"]}
     short = {t["id"]: t["short_name"] for t in boot["teams"]}
-    entry = a.entry
-    if entry is None:
-        fp = os.path.join(ROOT, ".fpl.json")
-        entry = json.load(open(fp))["entry_id"] if os.path.exists(fp) else 1454612
-    state = load_squad(entry)
+    state = load_squad(a.entry)
     squad_ids, bank, _purchases, meta = state
     case = prepare(boot, fixtures, state, a.gw, a.horizon)
     gw, proj, budget, sell = case["gw"], case["proj"], case["budget"], case["sell"]
