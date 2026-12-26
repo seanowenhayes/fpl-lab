@@ -8,3 +8,7 @@ journal.db*
 
 .DS_Store
 /cache/
+
+# links into a local Streamlit install
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit

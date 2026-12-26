@@ -73,7 +73,7 @@ def refresh_team(busy):
     with st.container(border=True):
         st.markdown("**Refresh your team**")
         st.caption("With the Chrome extension installed, visiting the FPL site does this "
-                   "for you. README.md explains the setup. By hand:")
+                   "for you. docs/usage.md explains the setup. By hand:")
         st.markdown(
             "1. Open [fantasy.premierleague.com](https://fantasy.premierleague.com) "
             "and log in.\n"

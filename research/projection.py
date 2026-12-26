@@ -505,6 +505,7 @@ def project_horizon(boot, fixtures, gws, params=None):
 
 # ----------------------------------------------------------------------- squad io
 SNAPSHOT = os.path.join(HERE, "cache", "my-team.json")
+ENTRY_FILE = os.path.join(os.path.dirname(HERE), ".fpl.json")
 
 
 def load_squad(entry, gw=None):
@@ -517,7 +518,8 @@ def load_squad(entry, gw=None):
         navigate to https://fantasy.premierleague.com/robots.txt
         fetch('/api/my-team/<entry>/', {credentials:'include'})
     Falls back to the public picks endpoint, which is up to one gameweek stale
-    and reports its own bank/price fields rather than yours.
+    and reports its own bank/price fields rather than yours. ``entry`` is only
+    used there; None means the one in .fpl.json.
     """
     if os.path.exists(SNAPSHOT):
         snap = json.load(open(SNAPSHOT))
@@ -533,6 +535,9 @@ def load_squad(entry, gw=None):
                                  "chips": snap.get("chips", {}),
                                  "updated": snap.get("picks_last_updated")}
     # no snapshot: fall back to the newest gameweek the public picks endpoint has
+    if entry is None:
+        with open(ENTRY_FILE) as fh:
+            entry = json.load(fh)["entry_id"]
     boot = get("/bootstrap-static/")
     evs = [e for e in boot["events"] if e["finished"]]
     gw = evs[-1]["id"] if evs else 1

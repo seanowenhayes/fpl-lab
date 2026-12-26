@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Weekly FPL check. See README.md.
+# Weekly FPL check. See docs/usage.md.
 #
 #   ./weekly              full analysis
 #   ./weekly refresh      print the browser snippet to refresh account state
