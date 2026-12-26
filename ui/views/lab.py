@@ -359,7 +359,7 @@ def hybrid():
                "second model, and follows recent minutes. No advice in the dashboard uses "
                "it.", icon=":material/science:")
     st.subheader("Recorded before each deadline")
-    recorded(data.hybrid_record())
+    recorded(data.trial_record("hybrid"), "hybrid")
     st.divider()
     st.subheader("This season, replayed")
     with st.spinner("Refitting the hybrid for every gameweek. This takes about "
@@ -368,7 +368,16 @@ def hybrid():
     against_shipped(got, HYBRID, (0, 2), "hybrid")
 
 
-def recorded(rows):
+def trees():
+    st.warning("On trial, not the verdict. Boosted trees learn from past seasons instead of "
+               "following a formula. They forecast better than the hybrid on 2023-24 and "
+               "2024-25, but did not provably pick better squads. No advice in the "
+               "dashboard uses them.", icon=":material/science:")
+    st.subheader("Recorded before each deadline")
+    recorded(data.trial_record("trees"), "trees")
+
+
+def recorded(rows, name):
     if not rows:
         st.info("Nothing to compare yet. Each data rebuild now records both models, and a "
                 "gameweek appears here once it has finished.",
@@ -378,13 +387,13 @@ def recorded(rows):
                    **{f"{label}, {who}": r[side][k]
                       for k, label in (("rmse", "RMSE"), ("top10", "Top 10"),
                                        ("best", "Top pick"))
-                      for who, side in (("shipped", "shipped"), ("hybrid", "trial"))}}
+                      for who, side in (("shipped", "shipped"), (name, "trial"))}}
                   for r in rows], hide_index=True, column_config={
                       f"{label}, {who}": number(f"{label}, {who}")
-                      for label in ("RMSE", "Top 10") for who in ("shipped", "hybrid")})
+                      for label in ("RMSE", "Top 10") for who in ("shipped", name)})
     lead = sum(r["trial"]["top10"] - r["shipped"]["top10"] for r in rows) / len(rows)
     st.caption(f"What both models really forecast, with the injury news of the day. The "
-               f"hybrid's ten highest projections scored {lead:+.2f} points a player "
+               f"ten highest projections of the {name} scored {lead:+.2f} points a player "
                f"against the shipped model's, over {len(rows)} "
                f"gameweek{'s' if len(rows) != 1 else ''}. This is the fair test: replays "
                "assume every player was fit.")
@@ -392,7 +401,7 @@ def recorded(rows):
 
 SECTIONS = {"Forecasts this season": accuracy, "Decision replays": decisions,
             "Second model (not the verdict)": second,
-            "Hybrid model (on trial)": hybrid}
+            "Hybrid model (on trial)": hybrid, "Boosted trees (on trial)": trees}
 
 
 @st.fragment(parallel=True)

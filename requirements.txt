@@ -5,5 +5,6 @@ pandas==2.3.3
 # The dashboard (./weekly ui):
 streamlit==1.61.1
 plotly==6.9.0
-# Only research/xg_vs_market.py needs this one:
+# Only research/xg_vs_market.py and the boosted-trees trial (research/ml_model.py) need
+# this one. Without it the trial is not recorded, and everything else works:
 # scikit-learn==1.8.0

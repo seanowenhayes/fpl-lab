@@ -68,11 +68,11 @@ def forecasts(seasons, jobs):
     return out
 
 
-_HYBRID, _WORK = {}, {}
+_MODELS, _WORK = {}, {}
 
 
-def _share(hybrid):
-    _HYBRID.update(hybrid)
+def _share(models):
+    _MODELS.update(models)
 
 
 def _chain(job):
@@ -85,18 +85,19 @@ def _chain(job):
         con.close()
     cases, prices = _WORK[season]
     cases = [c for c in cases if c["gw"] >= start]
-    if model == "hybrid":
-        cases = [{**c, "forecast": _HYBRID[season, c["gw"]]} for c in cases]
+    if _MODELS[model]:
+        cases = [{**c, "forecast": _MODELS[model][season, c["gw"]]} for c in cases]
     recs = R.replay(cases, prices, [season], lambda c: PO.ahead(c, 1)[0], None,
                     policy=PO.parse(rule))
     return model, [((season, r["gw"]), [r["pts"], r["moves"], r["hits"]]) for r in recs]
 
 
-def replays(hybrid, rule, seasons, jobs):
-    """{model: {(season, gw): [mean points, moves, hits]}}"""
-    got = {"shipped": {}, "hybrid": {}}
+def replays(models, rule, seasons, jobs):
+    """{model: {(season, gw): [mean points, moves, hits]}}. ``models`` is {name: what
+    `forecasts` returns}, or None for the shipped projection."""
+    got = {name: {} for name in models}
     work = [(m, rule, s, start) for s in seasons for start in R.STARTS for m in got]
-    with ProcessPoolExecutor(jobs, initializer=_share, initargs=(hybrid,)) as pool:
+    with ProcessPoolExecutor(jobs, initializer=_share, initargs=(models,)) as pool:
         for model, recs in pool.map(_chain, work):
             for key, vals in recs:
                 got[model].setdefault(key, []).append(vals)
@@ -125,7 +126,7 @@ def main():
     if not a.no_replay:
         print(f"\ndecision replay, {a.policy}, five squads a season:", flush=True)
         R.report_policies(R.summarise_policies(
-            replays(hybrid, a.policy, seasons, a.jobs), "shipped",
+            replays({"shipped": None, "hybrid": hybrid}, a.policy, seasons, a.jobs), "shipped",
             BH.resolve_holdout("auto", seasons)), "shipped")
     return 0
 

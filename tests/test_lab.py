@@ -22,6 +22,7 @@ from ui import charts, data, jobs  # noqa: E402
 
 REPLAYS, SECOND = "Decision replays", "Second model (not the verdict)"
 HYBRID = "Hybrid model (on trial)"
+TREES = "Boosted trees (on trial)"
 
 
 def week(gw, shift=0.0):
@@ -161,11 +162,21 @@ class TestModelLab(U.World):
         self.assertIn("On trial, not the verdict", said)
         self.assertIn("Nothing to compare yet", said)
         side = {"rmse": 2.0, "top10": 4.0, "best": 6}
-        with mock.patch.object(data, "hybrid_record", return_value=[
+        with mock.patch.object(data, "trial_record", return_value=[
                 {"gw": 17, "n": 300, "shipped": side, "trial": {**side, "top10": 5.5}}]):
             at = self.open(HYBRID)
         self.assertIn("+1.50 points a player", self.said(at))
         self.assertEqual(at.dataframe[0].value["Top 10, hybrid"].tolist(), [5.5])
+
+    def test_the_trees_are_marked_and_show_their_own_record(self):
+        side = {"rmse": 2.0, "top10": 4.0, "best": 6}
+        with mock.patch.object(data, "trial_record", return_value=[
+                {"gw": 17, "n": 300, "shipped": side,
+                 "trial": {**side, "top10": 5.5}}]) as record:
+            at = self.open(TREES)
+        record.assert_called_once_with("trees")
+        self.assertIn("On trial, not the verdict", self.said(at))
+        self.assertEqual(at.dataframe[0].value["Top 10, trees"].tolist(), [5.5])
 
     def test_a_saved_replay_opens_without_running_one(self):
         self.save(policy_replay(), "20261222.json")

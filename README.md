@@ -37,7 +37,7 @@ To see past seasons and run decision replays, also run
 | Players | everyone's price against projection. Pick one to see how it was reached, step by step, with past seasons and history |
 | Fixtures | eight gameweeks by expected goals, clean-sheet chance or FPL difficulty, club ratings, and each club's xG |
 | Transfers and chips | the verdict with its five-week plan, then alternatives: other moves, chip timing, a wildcard squad, single upgrades |
-| Model lab | tests of the projection on this season, decision replays, and two models that give no advice: `ds`, and the hybrid on trial |
+| Model lab | tests of the projection on this season, decision replays, and three models that give no advice: `ds`, and the hybrid and boosted trees on trial |
 | Review | past advice against what you did, for XI, captain and transfers, with a running total |
 | Tasks | runs the `./weekly` commands in the background, one at a time, with live output and a history |
 | Status | the season, your squad and the databases |
@@ -246,6 +246,10 @@ has 5,531 double-gameweek player-rows, and a player can play twice in one week.
   grades it on this season.
 - `hybrid_hist.py` — the hybrid against the shipped model on the three xG
   seasons. `--policy planner` replays the real transfer verdict (~7 minutes).
+- `ml_model.py`, `ml_hist.py` — an experiment: ridge regression, boosted trees and
+  a small neural network against the hybrid. Better forecasts, no proven better
+  decisions, so no advice uses them. The trees are on trial like the hybrid, if
+  scikit-learn is installed (see `requirements.txt`) and the past seasons are too.
 - `odds_vs_fdr.py` — does the betting market beat a form-based ratings model at
   predicting clean sheets and team goals? (5 real seasons, paired bootstrap)
 - `xg_vs_market.py` — the follow-up: the same test with the baseline fitted on
